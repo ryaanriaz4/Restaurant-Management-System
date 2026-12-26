@@ -1,0 +1,177 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Khayyam Restaurant</title>
+    <link rel="stylesheet" href="/css/home.css?v=khayyam-home-6">
+</head>
+<body class="home-page">
+    <header class="home-header">
+        <a class="home-header-brand" href="/index.html">
+            <span class="home-header-emblem" aria-hidden="true">
+                <img src="/images/khayyam-logo.png" alt="" width="2172" height="724">
+            </span>
+            <span>Khayyam Restaurant</span>
+        </a>
+
+        <nav class="home-header-nav" aria-label="Main navigation">
+            <a href="/index.html" aria-current="page">Home</a>
+            <a href="/public_menu.html">Menu</a>
+            <a href="/about.html">About</a>
+            <a href="/contact.html">Contact</a>
+            <a href="/cart.html">Cart (<span id="cart-count">0</span>)</a>
+            <a id="login-link" href="/login.html">Log in</a>
+            <a id="signup-link" href="/signup.html">Sign up</a>
+            <a id="account-link" href="/account.html" hidden>My Account</a>
+            <a id="orders-link" href="/my-orders.html" hidden>My Orders</a>
+            <a href="/admin.html">Admin Panel</a>
+        </nav>
+    </header>
+
+    <main>
+        <section class="home-hero-section" aria-labelledby="home-title">
+            <div class="home-hero-content">
+                <h1 id="home-title">Desi food, at your door.</h1>
+
+                <p>
+                    Explore Pakistani favourites, grilled dishes, desserts,
+                    and more from Khayyam’s kitchen.
+                </p>
+
+                <div class="home-hero-actions">
+                    <a class="home-button" href="/public_menu.html">View full menu</a>
+                    <a class="home-button home-button-outline" href="#menu-categories">
+                        Browse categories
+                    </a>
+                </div>
+            </div>
+        </section>
+
+        <section id="menu-categories" class="home-section" aria-labelledby="categories-title">
+            <h2 id="categories-title">Browse by category</h2>
+            <ul id="category-list"></ul>
+        </section>
+
+        <section class="home-section home-order-section" aria-labelledby="order-help-title">
+            <h2 id="order-help-title">How to order</h2>
+
+            <ol>
+                <li>Open the menu and add your dishes to the cart.</li>
+                <li>Review the dishes and quantities in your cart.</li>
+                <li>Sign in with your customer account and continue to checkout.</li>
+            </ol>
+
+            <a class="home-button" href="/cart.html">Open your cart</a>
+        </section>
+    </main>
+
+    <footer class="home-page-footer">
+        <a href="/public_menu.html">Full menu</a>
+        <a href="/contact.html">Contact Khayyam Restaurant</a>
+    </footer>
+
+    <script>
+        "use strict";
+
+        const cartCount = document.getElementById("cart-count");
+        const categoryList = document.getElementById("category-list");
+        const loginLink = document.getElementById("login-link");
+        const signupLink = document.getElementById("signup-link");
+        const accountLink = document.getElementById("account-link");
+        const ordersLink = document.getElementById("orders-link");
+
+        const categories = [
+            "Starters",
+            "Breakfast",
+            "Desi Items",
+            "Chinese Food",
+            "Grill & BBQ",
+            "Seafood",
+            "Desserts",
+            "Beverages"
+        ];
+
+        for (const category of categories) {
+            const item = document.createElement("li");
+            const link = document.createElement("a");
+            const sectionId = `category-${encodeURIComponent(category)}`;
+
+            link.href = `/public_menu.html#${encodeURIComponent(sectionId)}`;
+            link.textContent = category;
+            item.append(link);
+            categoryList.append(item);
+        }
+
+        function updateCartCount() {
+            try {
+                const saved = JSON.parse(sessionStorage.getItem("khayyam-cart") || "[]");
+                const cart = Array.isArray(saved) ? saved : [];
+
+                const total = cart.reduce((sum, item) => {
+                    const valid = Number.isSafeInteger(item?.itemId) &&
+                        item.itemId > 0 &&
+                        Number.isInteger(item.quantity) &&
+                        item.quantity >= 1 &&
+                        item.quantity <= 20;
+
+                    return valid ? sum + item.quantity : sum;
+                }, 0);
+
+                cartCount.textContent = String(total);
+            } catch {
+                cartCount.textContent = "0";
+            }
+        }
+
+        let accountCheck = 0;
+
+        async function updateAccountLinks() {
+            const check = ++accountCheck;
+            let signedIn = false;
+
+            try {
+                const response = await fetch("/api/account/me", {
+                    credentials: "same-origin",
+                    cache: "no-store",
+                    headers: { Accept: "application/json" },
+                    signal: AbortSignal.timeout(5000)
+                });
+
+                if (response.ok && !response.redirected) {
+                    const account = await response.json();
+                    signedIn = typeof account?.email === "string" &&
+                        account.email.trim().length > 0;
+                }
+            } catch {
+                // Keep the sign-in links available if the account check fails.
+            }
+
+            if (check !== accountCheck) return;
+
+            loginLink.hidden = signedIn;
+            signupLink.hidden = signedIn;
+            accountLink.hidden = !signedIn;
+            ordersLink.hidden = !signedIn;
+        }
+
+        function refreshHome() {
+            updateCartCount();
+            updateAccountLinks();
+        }
+
+        const query = new URLSearchParams(window.location.search);
+
+        if (query.get("cart") === "1") {
+            window.location.replace("/cart.html");
+        } else {
+            updateCartCount();
+            window.addEventListener("pageshow", refreshHome);
+
+            document.addEventListener("visibilitychange", () => {
+                if (!document.hidden) refreshHome();
+            });
+        }
+    </script>
+</body>
+</html>

@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>My Account | Khayyam Restaurant</title>
+    <link rel="stylesheet" href="/css/home.css?v=khayyam-home-5">
+</head>
+<body class="account-page">
+    <main class="account-card">
+        <a class="brand account-brand" href="/index.html"><img src="/images/khayyam-logo.png" alt="Khayyam Restaurant" width="2172" height="724" style="display:inline-block;width:12rem;max-width:100%;height:auto;box-sizing:border-box;padding:.3rem .5rem;vertical-align:middle;border-radius:.45rem;background:#fffaf2;"></a>
+
+        <h1>My Account</h1>
+
+        <p id="account-status" class="message" role="status">
+            Loading your account…
+        </p>
+
+        <button id="retry-button" class="button button-outline" type="button" hidden>
+            Try again
+        </button>
+
+        <a id="login-link" class="button button-gold"
+           href="/login.html?next=account" hidden>
+            Log in
+        </a>
+
+        <div id="account-content" hidden>
+            <section aria-labelledby="details-heading">
+                <h2 id="details-heading">Account details</h2>
+
+                <dl class="account-details">
+                    <div>
+                        <dt>Full name</dt>
+                        <dd id="account-name"></dd>
+                    </div>
+                    <div>
+                        <dt>Email address</dt>
+                        <dd id="account-email"></dd>
+                    </div>
+                    <div>
+                        <dt>Phone number</dt>
+                        <dd id="account-phone"></dd>
+                    </div>
+                </dl>
+            </section>
+
+            <nav class="button-row" aria-label="Customer account links">
+                <a class="button button-outline" href="/public_menu.html">Browse menu</a>
+                <a class="button button-outline" href="/cart.html">View cart</a>
+                <a class="button button-gold" href="/my-orders.html">My Orders</a>
+            </nav>
+
+            <section aria-labelledby="profile-heading">
+                <h2 id="profile-heading">Edit profile</h2>
+
+                <form id="profile-form" class="account-form" method="post">
+                    <label for="full-name">Full name</label>
+                    <input id="full-name" name="fullName" type="text"
+                           maxlength="100" autocomplete="name" required>
+
+                    <label for="phone">Phone number (optional)</label>
+                    <input id="phone" name="phone" type="tel"
+                           maxlength="20" autocomplete="tel"
+                           placeholder="0300 1234567">
+
+                    <button id="save-profile" class="button button-gold" type="submit">
+                        Save profile
+                    </button>
+                </form>
+
+                <p id="profile-status" class="message" role="status" hidden></p>
+            </section>
+
+            <section aria-labelledby="email-heading">
+                <h2 id="email-heading">Change email address</h2>
+                <p class="account-description">
+                    Enter your new email and current password to receive a verification code.
+                </p>
+
+                <form id="email-request-form" class="account-form" method="post">
+                    <label for="new-email">New email address</label>
+                    <input id="new-email" name="newEmail" type="email"
+                           maxlength="150" autocomplete="email" required>
+
+                    <label for="email-password">Current password</label>
+                    <input id="email-password" name="currentPassword" type="password"
+                           maxlength="128" autocomplete="current-password" required>
+
+                    <button id="send-code" class="button button-outline" type="submit">
+                        Send verification code
+                    </button>
+                </form>
+
+                <form id="email-confirm-form" class="account-form" method="post" hidden>
+                    <p>Enter the code sent to <strong id="code-recipient"></strong>.</p>
+
+                    <label for="email-code">Verification code</label>
+                    <input id="email-code" name="code" type="text"
+                           inputmode="numeric" pattern="[0-9]{6}" maxlength="6"
+                           autocomplete="one-time-code" required>
+
+                    <button id="confirm-email" class="button button-gold" type="submit">
+                        Verify and change email
+                    </button>
+                </form>
+
+                <p id="email-status" class="message" role="status" hidden></p>
+            </section>
+
+            <section aria-labelledby="password-heading">
+                <h2 id="password-heading">Change password</h2>
+                <p class="account-description">
+                    Use 6 to 128 characters. You’ll sign in again after saving.
+                </p>
+
+                <form id="password-form" class="account-form" method="post">
+                    <label for="current-password">Current password</label>
+                    <input id="current-password" name="currentPassword" type="password"
+                           maxlength="128" autocomplete="current-password" required>
+
+                    <label for="new-password">New password</label>
+                    <input id="new-password" name="newPassword" type="password"
+                           minlength="6" maxlength="128" autocomplete="new-password" required>
+
+                    <label for="confirm-password">Confirm new password</label>
+                    <input id="confirm-password" name="confirmPassword" type="password"
+                           minlength="6" maxlength="128" autocomplete="new-password" required>
+
+                    <button id="save-password" class="button button-gold" type="submit">
+                        Change password
+                    </button>
+                </form>
+
+                <p id="password-status" class="message" role="status" hidden></p>
+            </section>
+
+            <section aria-labelledby="logout-heading">
+                <h2 id="logout-heading">Sign out</h2>
+                <button id="logout-button" class="button button-outline" type="button">
+                    Log out
+                </button>
+            </section>
+        </div>
+    </main>
+
+    <script>
+        "use strict";
+
+        const profileUrl = "/api/account/profile";
+        const get = id => document.getElementById(id);
+
+        const content = get("account-content");
+        const retryButton = get("retry-button");
+        const loginLink = get("login-link");
+        const fullName = get("full-name");
+        const phone = get("phone");
+        const newEmail = get("new-email");
+        const emailPassword = get("email-password");
+        const emailCode = get("email-code");
+        const emailConfirmForm = get("email-confirm-form");
+        const currentPassword = get("current-password");
+        const newPassword = get("new-password");
+        const confirmPassword = get("confirm-password");
+
+        const actionButtons = [
+            get("save-profile"),
+            get("send-code"),
+            get("confirm-email"),
+            get("save-password"),
+            get("logout-button")
+        ];
+
+        let busy = false;
+
+        function showMessage(id, text = "", isError = false) {
+            const element = get(id);
+            element.textContent = text;
+            element.hidden = !text;
+            element.classList.toggle("message-error", isError);
+        }
+
+        function clearSensitiveFields() {
+            emailPassword.value = "";
+            emailCode.value = "";
+            currentPassword.value = "";
+            newPassword.value = "";
+            confirmPassword.value = "";
+        }
+
+        function showLogin(text, isError = false) {
+            content.hidden = true;
+            retryButton.hidden = true;
+            loginLink.hidden = false;
+            emailConfirmForm.hidden = true;
+            get("code-recipient").textContent = "";
+            clearSensitiveFields();
+            showMessage("account-status", text, isError);
+        }
+
+        function renderProfile(account) {
+            get("account-name").textContent = account.fullName || "Not provided";
+            get("account-email").textContent = account.email;
+            get("account-phone").textContent = account.phone || "Not provided";
+
+            fullName.value = account.fullName || "";
+            phone.value = account.phone || "";
+        }
+
+        async function request(url, method = "GET", body) {
+            const headers = { Accept: "application/json" };
+
+            if (method !== "GET") headers["X-Khayyam-Client"] = "web";
+            if (body !== undefined) headers["Content-Type"] = "application/json";
+
+            const response = await fetch(url, {
+                method,
+                headers,
+                credentials: "same-origin",
+                cache: "no-store",
+                body: body === undefined ? undefined : JSON.stringify(body)
+            });
+
+            if (response.status === 401 || response.status === 403 || response.redirected) {
+                const error = new Error("Sign in with your customer account to continue.");
+                error.loginRequired = true;
+                throw error;
+            }
+
+            const contentType = response.headers.get("content-type") || "";
+            const data = contentType.includes("json") ? await response.json() : null;
+
+            if (!response.ok) {
+                const fallback = response.status === 404 && url.startsWith(profileUrl)
+                    ? "This account feature is unavailable. Check that the app is running with the updated controllers."
+                    : `The account request failed (HTTP ${response.status}).`;
+
+                throw new Error(data?.message || data?.title || fallback);
+            }
+
+            return data;
+        }
+
+        async function loadAccount() {
+            if (busy) return;
+
+            busy = true;
+            content.hidden = true;
+            retryButton.hidden = true;
+            loginLink.hidden = true;
+            showMessage("account-status", "Loading your account…");
+
+            try {
+                const account = await request("/api/account/me");
+
+                if (typeof account?.email !== "string" || !account.email.trim()) {
+                    throw new Error("The account endpoint returned an unexpected response.");
+                }
+
+                renderProfile(account);
+                content.hidden = false;
+                showMessage("account-status");
+            } catch (error) {
+                if (error.loginRequired) {
+                    showLogin(error.message, true);
+                } else {
+                    showMessage("account-status", error.message || "Could not load your account.", true);
+                    retryButton.hidden = false;
+                }
+            } finally {
+                busy = false;
+            }
+        }
+
+        async function runAction(button, busyLabel, statusId, action) {
+            if (busy) return;
+
+            busy = true;
+            const originalLabel = button.textContent;
+            button.textContent = busyLabel;
+            actionButtons.forEach(control => { control.disabled = true; });
+            showMessage(statusId);
+
+            try {
+                await action();
+            } catch (error) {
+                if (error.loginRequired) {
+                    showLogin(error.message, true);
+                } else {
+                    showMessage(statusId, error.message || "Please try again.", true);
+                }
+            } finally {
+                button.textContent = originalLabel;
+                actionButtons.forEach(control => { control.disabled = false; });
+                busy = false;
+            }
+        }
+
+        get("profile-form").addEventListener("submit", event => {
+            event.preventDefault();
+
+            const details = {
+                fullName: fullName.value.trim(),
+                phone: phone.value.trim()
+            };
+
+            if (!details.fullName) {
+                showMessage("profile-status", "Enter your full name.", true);
+                fullName.focus();
+                return;
+            }
+
+            runAction(get("save-profile"), "Saving…", "profile-status", async () => {
+                const account = await request(profileUrl, "PUT", details);
+                renderProfile(account);
+                showMessage("profile-status", "Your profile was saved.");
+            });
+        });
+
+        get("email-request-form").addEventListener("submit", event => {
+            event.preventDefault();
+
+            const details = {
+                newEmail: newEmail.value.trim(),
+                currentPassword: emailPassword.value
+            };
+
+            runAction(get("send-code"), "Sending…", "email-status", async () => {
+                try {
+                    await request(`${profileUrl}/email/request`, "POST", details);
+                    get("code-recipient").textContent = details.newEmail;
+                    emailCode.value = "";
+                    emailConfirmForm.hidden = false;
+                    showMessage("email-status", "Verification code sent.");
+                    emailCode.focus();
+                } finally {
+                    emailPassword.value = "";
+                }
+            });
+        });
+
+        emailConfirmForm.addEventListener("submit", event => {
+            event.preventDefault();
+
+            runAction(get("confirm-email"), "Verifying…", "email-status", async () => {
+                const result = await request(`${profileUrl}/email/confirm`, "POST", {
+                    code: emailCode.value.trim()
+                });
+
+                showLogin(result?.message || "Email updated. Sign in with your new email address.");
+                loginLink.focus();
+            });
+        });
+
+        get("password-form").addEventListener("submit", event => {
+            event.preventDefault();
+
+            const details = {
+                currentPassword: currentPassword.value,
+                newPassword: newPassword.value,
+                confirmPassword: confirmPassword.value
+            };
+
+            if (details.newPassword !== details.confirmPassword) {
+                showMessage("password-status", "The new passwords do not match.", true);
+                confirmPassword.focus();
+                return;
+            }
+
+            if (details.currentPassword === details.newPassword) {
+                showMessage("password-status",
+                    "Choose a password different from your current password.", true);
+                newPassword.focus();
+                return;
+            }
+
+            runAction(get("save-password"), "Saving…", "password-status", async () => {
+                try {
+                    const result = await request(`${profileUrl}/password`, "POST", details);
+
+                    showLogin(result?.message || "Password changed. Sign in with your new password.");
+                    loginLink.focus();
+                } finally {
+                    currentPassword.value = "";
+                }
+            });
+        });
+
+        get("logout-button").addEventListener("click", event => {
+            runAction(event.currentTarget, "Signing out…", "account-status", async () => {
+                await request("/api/account/logout", "POST");
+
+                try {
+                    sessionStorage.removeItem("khayyam-next");
+                    sessionStorage.removeItem("khayyam-signup-verification");
+                } catch {
+                    // The server has already ended the customer session.
+                }
+
+                window.location.replace("/index.html");
+            });
+        });
+
+        retryButton.addEventListener("click", loadAccount);
+
+        window.addEventListener("pageshow", event => {
+            if (event.persisted) loadAccount();
+        });
+
+        window.addEventListener("pagehide", clearSensitiveFields);
+
+        loadAccount();
+    </script>
+</body>
+</html>

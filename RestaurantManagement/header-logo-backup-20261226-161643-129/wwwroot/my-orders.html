@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>My Orders | Khayyam Restaurant</title>
+    <link rel="stylesheet" href="/css/home.css">
+</head>
+<body class="checkout-page">
+    <header class="site-header">
+        <div class="site-header-inner">
+            <a class="brand" href="/index.html"><img src="/images/khayyam-logo.png?v=E4343DBAA26E" alt="Khayyam Restaurant" width="2172" height="724" style="display:inline-block;width:12rem;max-width:100%;height:auto;box-sizing:border-box;padding:.3rem .5rem;vertical-align:middle;border-radius:.45rem;background:#fffaf2;"></a>
+
+            <nav class="site-nav" aria-label="Main navigation">
+                <a href="/index.html">Home</a>
+                <a href="/public_menu.html">Menu</a>
+                <a href="/account.html">My Account</a>
+                <a href="/my-orders.html" aria-current="page">My Orders</a>
+            </nav>
+        </div>
+    </header>
+
+    <main class="home-intro">
+        <h1>My Orders</h1>
+        <p class="muted">Order and payment statuses update while this tab is visible.</p>
+
+        <p id="orders-status" class="message" role="status" hidden></p>
+        <section id="order-list" aria-label="Order history"></section>
+
+        <div class="button-row">
+            <button id="load-more" class="button" type="button" hidden>
+                Load older orders
+            </button>
+
+            <button id="refresh-orders" class="button button-outline" type="button">
+                Refresh orders
+            </button>
+
+            <a id="orders-login" class="button" href="/login.html" hidden>Log in</a>
+            <a class="button button-gold" href="/account.html">Back to My Account</a>
+        </div>
+    </main>
+
+    <template id="order-template">
+        <article class="home-card">
+            <h2 data-order-number></h2>
+            <p><time data-order-date></time></p>
+
+            <dl class="account-details">
+                <div>
+                    <dt>Order status</dt>
+                    <dd data-order-status></dd>
+                </div>
+                <div>
+                    <dt>Payment method</dt>
+                    <dd data-payment-method></dd>
+                </div>
+                <div>
+                    <dt>Payment status</dt>
+                    <dd data-payment-status></dd>
+                </div>
+                <div>
+                    <dt>Total</dt>
+                    <dd data-total></dd>
+                </div>
+            </dl>
+
+            <div class="button-row">
+                <a class="button" data-track>Track order</a>
+                <a class="button button-outline" data-receipt>View receipt</a>
+            </div>
+        </article>
+    </template>
+
+    <script>
+        "use strict";
+
+        const REFRESH_INTERVAL_MS = 10000;
+
+        const list = document.getElementById("order-list");
+        const message = document.getElementById("orders-status");
+        const template = document.getElementById("order-template");
+        const loadMore = document.getElementById("load-more");
+        const refresh = document.getElementById("refresh-orders");
+        const login = document.getElementById("orders-login");
+
+        const money = new Intl.NumberFormat("en-PK", {
+            style: "currency",
+            currency: "PKR",
+            maximumFractionDigits: 2
+        });
+
+        const dateFormat = new Intl.DateTimeFormat("en-PK", {
+            dateStyle: "medium",
+            timeStyle: "short"
+        });
+
+        const paymentLabels = {
+            Cash: "Cash on delivery",
+            "Online Wallet": "Wallet QR"
+        };
+
+        let nextBeforeId = null;
+        let activeRequest = null;
+        let refreshTimer = null;
+        let automaticRefresh = true;
+
+        function showMessage(text = "", isError = false) {
+            message.textContent = text;
+            message.hidden = !text;
+            message.classList.toggle("message-error", isError);
+        }
+
+        function updateControls() {
+            const loading = activeRequest !== null;
+
+            refresh.disabled = loading;
+            loadMore.disabled = loading;
+            loadMore.hidden = nextBeforeId === null;
+            list.setAttribute("aria-busy", String(loading));
+        }
+
+        function stopRefreshTimer() {
+            if (refreshTimer !== null) {
+                window.clearTimeout(refreshTimer);
+                refreshTimer = null;
+            }
+        }
+
+        function scheduleRefresh() {
+            stopRefreshTimer();
+
+            if (automaticRefresh && !document.hidden) {
+                refreshTimer = window.setTimeout(() => {
+                    refreshTimer = null;
+                    loadOrders("automatic");
+                }, REFRESH_INTERVAL_MS);
+            }
+        }
+
+        function showLoginRequired() {
+            automaticRefresh = false;
+            list.replaceChildren();
+            nextBeforeId = null;
+            login.hidden = false;
+            showMessage("Please log in to view your orders.", true);
+        }
+
+        async function fetchPage(beforeId, signal) {
+            const url = new URL("/api/customer/my-orders", window.location.origin);
+
+            if (beforeId !== null) {
+                url.searchParams.set("beforeId", String(beforeId));
+            }
+
+            const response = await fetch(url, {
+                credentials: "same-origin",
+                cache: "no-store",
+                headers: { Accept: "application/json" },
+                signal
+            });
+
+            if (response.status === 401 || response.status === 403 || response.redirected) {
+                const error = new Error("Please log in to view your orders.");
+                error.loginRequired = true;
+                throw error;
+            }
+
+            if (!response.ok) {
+                throw new Error(`Could not load your orders (HTTP ${response.status}).`);
+            }
+
+            const data = await response.json();
+
+            if (!Array.isArray(data?.orders) || data.orders.some(order =>
+                !Number.isSafeInteger(order?.orderId) || order.orderId <= 0
+            )) {
+                throw new Error("The order history response was incomplete.");
+            }
+
+            const cursor = data.nextBeforeId ?? null;
+
+            if (cursor !== null && (
+                !Number.isSafeInteger(cursor)
+                || cursor <= 0
+                || cursor !== data.orders.at(-1)?.orderId
+                || (beforeId !== null && cursor >= beforeId)
+            )) {
+                throw new Error("The order history returned an invalid page.");
+            }
+
+            return { orders: data.orders, nextBeforeId: cursor };
+        }
+
+        async function fetchVisibleOrders(signal) {
+            const lastCard = list.lastElementChild;
+            const oldestVisibleId = lastCard ? Number(lastCard.dataset.orderId) : null;
+
+            const orders = [];
+            let cursor = null;
+
+            // Refresh through the oldest visible order, even if new orders
+            // have shifted the earlier page boundaries.
+            do {
+                const page = await fetchPage(cursor, signal);
+                orders.push(...page.orders);
+                cursor = page.nextBeforeId;
+            } while (
+                oldestVisibleId !== null
+                && cursor !== null
+                && orders.at(-1)?.orderId > oldestVisibleId
+            );
+
+            return { orders, nextBeforeId: cursor };
+        }
+
+        function makeOrderCard(orderId) {
+            const card = template.content.firstElementChild.cloneNode(true);
+            const orderNumber = `KHY ${orderId}`;
+            const query = new URLSearchParams({ orderId: String(orderId) });
+            const tracking = card.querySelector("[data-track]");
+            const receipt = card.querySelector("[data-receipt]");
+
+            card.dataset.orderId = String(orderId);
+            card.querySelector("[data-order-number]").textContent = orderNumber;
+
+            tracking.href = `/order-tracking.html?${query}`;
+            tracking.setAttribute("aria-label", `Track order ${orderNumber}`);
+
+            receipt.href = `/order-confirmation.html?${query}`;
+            receipt.setAttribute("aria-label", `View receipt for ${orderNumber}`);
+
+            return card;
+        }
+
+        function updateOrderCard(card, order) {
+            const orderDate = card.querySelector("[data-order-date]");
+            const date = order.orderDate ? new Date(order.orderDate) : null;
+            const method = order.payment?.method;
+
+            if (date && Number.isFinite(date.getTime())) {
+                orderDate.dateTime = order.orderDate;
+                orderDate.textContent = dateFormat.format(date);
+            } else {
+                orderDate.removeAttribute("datetime");
+                orderDate.textContent = "Order date unavailable";
+            }
+
+            card.querySelector("[data-order-status]").textContent =
+                order.orderStatus || "Unavailable";
+            card.querySelector("[data-payment-method]").textContent =
+                paymentLabels[method] ?? method ?? "Unavailable";
+            card.querySelector("[data-payment-status]").textContent =
+                order.payment?.status ?? "Unavailable";
+            card.querySelector("[data-total]").textContent =
+                Number.isFinite(order.totalAmount) ? money.format(order.totalAmount) : "Unavailable";
+        }
+
+        function renderOrders(orders, append) {
+            const existing = new Map(
+                Array.from(list.children, card => [Number(card.dataset.orderId), card])
+            );
+
+            let nextCard = append ? null : list.firstElementChild;
+
+            for (const order of orders) {
+                const previousCard = existing.get(order.orderId);
+                const card = previousCard ?? makeOrderCard(order.orderId);
+
+                existing.delete(order.orderId);
+                updateOrderCard(card, order);
+
+                if (append) {
+                    if (!previousCard) list.append(card);
+                } else {
+                    if (card !== nextCard) list.insertBefore(card, nextCard);
+                    nextCard = card.nextElementSibling;
+                }
+            }
+
+            if (!append) {
+                for (const card of existing.values()) {
+                    card.remove();
+                }
+            }
+        }
+
+        async function loadOrders(mode = "automatic") {
+            const append = mode === "older";
+
+            if (activeRequest
+                || (mode === "automatic" && document.hidden)
+                || (append && nextBeforeId === null)) {
+                return;
+            }
+
+            stopRefreshTimer();
+
+            const controller = new AbortController();
+            activeRequest = controller;
+            updateControls();
+
+            if (mode !== "automatic" || !list.childElementCount) {
+                showMessage(append ? "Loading older orders…" : "Checking your orders…");
+            }
+
+            try {
+                const page = append
+                    ? await fetchPage(nextBeforeId, controller.signal)
+                    : await fetchVisibleOrders(controller.signal);
+
+                if (activeRequest !== controller) return;
+
+                renderOrders(page.orders, append);
+                nextBeforeId = page.nextBeforeId;
+                automaticRefresh = true;
+                login.hidden = true;
+
+                if (!list.childElementCount) {
+                    showMessage("You haven’t placed any orders yet.");
+                } else {
+                    showMessage(mode === "manual" ? "Orders are up to date." : "");
+                }
+            } catch (error) {
+                if (activeRequest !== controller || error.name === "AbortError") return;
+
+                if (error.loginRequired) {
+                    showLoginRequired();
+                } else {
+                    const text = error.message || "Could not load your orders.";
+                    showMessage(list.childElementCount
+                        ? `${text} Showing the last loaded statuses.`
+                        : text, true);
+                }
+            } finally {
+                if (activeRequest === controller) {
+                    activeRequest = null;
+                    updateControls();
+                    scheduleRefresh();
+                }
+            }
+        }
+
+        refresh.addEventListener("click", () => loadOrders("manual"));
+        loadMore.addEventListener("click", () => loadOrders("older"));
+
+        document.addEventListener("visibilitychange", () => {
+            if (document.hidden) {
+                stopRefreshTimer();
+            } else {
+                loadOrders();
+            }
+        });
+
+        window.addEventListener("pagehide", () => {
+            stopRefreshTimer();
+            activeRequest?.abort();
+            activeRequest = null;
+            nextBeforeId = null;
+            list.replaceChildren();
+        });
+
+        window.addEventListener("pageshow", event => {
+            if (event.persisted) loadOrders();
+        });
+
+        loadOrders();
+    </script>
+</body>
+</html>

@@ -1,0 +1,25 @@
+﻿using System;
+using System.Collections.Generic;
+
+namespace RestaurantManagement.Models;
+
+public partial class MenuItem
+{
+    public int ItemId { get; set; }
+
+    public int CategoryId { get; set; }
+
+    public string ItemName { get; set; } = null!;
+
+    public decimal Price { get; set; }
+
+    public string? ImageUrl { get; set; }
+
+    public bool IsAvailable { get; set; }
+
+    public virtual MenuCategory Category { get; set; } = null!;
+
+    public virtual ICollection<MenuPriceAudit> MenuPriceAudits { get; set; } = new List<MenuPriceAudit>();
+
+    public virtual ICollection<OrderDetail> OrderDetails { get; set; } = new List<OrderDetail>();
+}

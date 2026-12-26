@@ -1,0 +1,462 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Manage Users | Khayyam Restaurant</title>
+    <link rel="stylesheet" href="/css/home.css">
+</head>
+<body class="checkout-page">
+    <header class="site-header">
+        <div class="site-header-inner">
+            <a class="brand" href="/admin.html">
+                Khayyam <span>Restaurant</span>
+            </a>
+
+            <nav class="site-nav" aria-label="Admin navigation">
+                <a id="admin-home" href="/index.html">Home</a>
+                <a href="/admin.html">Admin Panel</a>
+                <a href="/admin-users.html" aria-current="page">Manage Users</a>
+            </nav>
+        </div>
+    </header>
+
+    <main class="checkout-main">
+        <header class="checkout-heading">
+            <h1>Manage Users</h1>
+        </header>
+
+        <section class="checkout-panel" aria-labelledby="customers-heading">
+            <h2 id="customers-heading">Customer accounts</h2>
+
+            <form id="customer-search-form" class="checkout-form" role="search">
+                <label for="customer-search">Name, email, or phone</label>
+                <input id="customer-search" type="search" maxlength="150" autocomplete="off">
+
+                <label for="verification-filter">Email verification</label>
+                <select id="verification-filter">
+                    <option value="all">All customers</option>
+                    <option value="verified">Verified</option>
+                    <option value="unverified">Unverified</option>
+                </select>
+
+                <div class="button-row">
+                    <button id="search-button" class="button" type="submit">Search</button>
+                    <button id="clear-search" class="button button-outline" type="button">
+                        Clear filters
+                    </button>
+                </div>
+            </form>
+
+            <p id="users-message" class="checkout-message" role="status" hidden></p>
+            <p id="customers-live-note" class="muted" role="status">
+                Checks for updates every 10 seconds while this tab is visible.
+            </p>
+
+            <div id="customer-list" class="home-cards"></div>
+
+            <button id="load-more" class="button button-outline" type="button" hidden>
+                Load more customers
+            </button>
+        </section>
+    </main>
+
+    <template id="customer-template">
+        <article class="home-card">
+            <h3 data-name></h3>
+            <dl class="account-details">
+                <div>
+                    <dt>Email address</dt>
+                    <dd data-email></dd>
+                </div>
+                <div>
+                    <dt>Phone number</dt>
+                    <dd data-phone></dd>
+                </div>
+                <div>
+                    <dt>Email verification</dt>
+                    <dd data-verification></dd>
+                </div>
+            </dl>
+        </article>
+    </template>
+
+    <script>
+        "use strict";
+
+        const REFRESH_INTERVAL_MS = 10000;
+        const LIVE_NOTE = "Checks for updates every 10 seconds while this tab is visible.";
+        const endpoint = "/api/management/customer-users";
+        const get = id => document.getElementById(id);
+
+        const home = get("admin-home");
+        const form = get("customer-search-form");
+        const search = get("customer-search");
+        const verification = get("verification-filter");
+        const searchButton = get("search-button");
+        const clear = get("clear-search");
+        const list = get("customer-list");
+        const message = get("users-message");
+        const liveNote = get("customers-live-note");
+        const loadMore = get("load-more");
+        const template = get("customer-template");
+
+        let appliedSearch = "";
+        let appliedVerification = "all";
+        let displayedCustomers = [];
+        let listFingerprint = null;
+        let nextBeforeId = null;
+
+        let activeAction = null;
+        let pollController = null;
+        let refreshTimer = null;
+        let automaticRefresh = true;
+        let leavingAdmin = false;
+        let pageActive = true;
+
+        function showMessage(text = "", isError = false) {
+            message.textContent = text;
+            message.hidden = !text;
+            message.classList.toggle("checkout-error", isError);
+        }
+
+        function showLiveNote(text = LIVE_NOTE) {
+            if (liveNote.textContent !== text) {
+                liveNote.textContent = text;
+            }
+        }
+
+        function updateControls() {
+            const busy = activeAction !== null || leavingAdmin;
+
+            list.setAttribute("aria-busy", String(busy));
+            searchButton.disabled = busy;
+            clear.disabled = busy;
+            loadMore.disabled = busy;
+            loadMore.hidden = nextBeforeId === null;
+        }
+
+        function clearCustomers() {
+            displayedCustomers = [];
+            listFingerprint = null;
+            nextBeforeId = null;
+            list.replaceChildren();
+            loadMore.hidden = true;
+        }
+
+        function makeCustomerCard(customer) {
+            const card = template.content.cloneNode(true);
+
+            card.querySelector("[data-name]").textContent = customer.fullName;
+            card.querySelector("[data-email]").textContent = customer.email;
+            card.querySelector("[data-phone]").textContent =
+                customer.phone?.trim() || "Not provided";
+            card.querySelector("[data-verification]").textContent =
+                customer.isVerified ? "Verified" : "Unverified";
+
+            return card;
+        }
+
+        async function fetchCustomerPage(beforeId = null, signal) {
+            const url = new URL(endpoint, window.location.origin);
+            url.searchParams.set("verification", appliedVerification);
+
+            if (appliedSearch) {
+                url.searchParams.set("search", appliedSearch);
+            }
+
+            if (beforeId !== null) {
+                url.searchParams.set("beforeId", String(beforeId));
+            }
+
+            const response = await fetch(url, {
+                credentials: "same-origin",
+                cache: "no-store",
+                headers: { Accept: "application/json" },
+                signal
+            });
+
+            if (response.status === 401 || response.status === 403 || response.redirected) {
+                const error = new Error("Sign in through Admin Panel to view customer accounts.");
+                error.loginRequired = true;
+                throw error;
+            }
+
+            const type = response.headers.get("content-type") || "";
+            const data = type.includes("json") ? await response.json() : null;
+
+            if (!response.ok) {
+                throw new Error(data?.message || `Could not load customers (HTTP ${response.status}).`);
+            }
+
+            if (!Array.isArray(data?.customers) || data.customers.some(customer =>
+                !Number.isSafeInteger(customer?.userId) || customer.userId <= 0
+            )) {
+                throw new Error("The server returned an incomplete customer list.");
+            }
+
+            const cursor = data.nextBeforeId ?? null;
+
+            if (cursor !== null && (
+                !Number.isSafeInteger(cursor)
+                || cursor <= 0
+                || cursor !== data.customers.at(-1)?.userId
+                || (beforeId !== null && cursor >= beforeId)
+            )) {
+                throw new Error("The customer list returned an invalid page.");
+            }
+
+            return { customers: data.customers, nextBeforeId: cursor };
+        }
+
+        async function fetchVisibleCustomers(signal) {
+            const oldestVisibleId = displayedCustomers.at(-1)?.userId ?? null;
+            const customers = [];
+            let cursor = null;
+
+            // Refresh through the oldest loaded customer when a signup or
+            // verification change shifts records between pages.
+            do {
+                const page = await fetchCustomerPage(cursor, signal);
+                customers.push(...page.customers);
+                cursor = page.nextBeforeId;
+            } while (
+                pageActive
+                && !leavingAdmin
+                && oldestVisibleId !== null
+                && cursor !== null
+                && customers.at(-1)?.userId > oldestVisibleId
+            );
+
+            return { customers, nextBeforeId: cursor };
+        }
+
+        function renderCustomers(customers, cursor) {
+            const fingerprint = JSON.stringify(customers);
+            const changed = fingerprint !== listFingerprint;
+
+            if (changed) {
+                const cards = document.createDocumentFragment();
+
+                for (const customer of customers) {
+                    cards.append(makeCustomerCard(customer));
+                }
+
+                list.replaceChildren(cards);
+            }
+
+            displayedCustomers = customers;
+            listFingerprint = fingerprint;
+            nextBeforeId = cursor;
+            automaticRefresh = true;
+            loginMessageForResults();
+            updateControls();
+
+            return changed;
+        }
+
+        function loginMessageForResults() {
+            showMessage(displayedCustomers.length ? "" : "No customers match these filters.");
+        }
+
+        function handleError(error, background = false) {
+            if (error.loginRequired) {
+                automaticRefresh = false;
+                clearCustomers();
+                updateControls();
+                showMessage(error.message, true);
+                showLiveNote("Automatic updates resume after admin sign-in.");
+                return;
+            }
+
+            if (background) {
+                showLiveNote(listFingerprint === null
+                    ? "Could not refresh customer accounts. The page will try again."
+                    : "Could not refresh customer accounts. Showing the last loaded results.");
+            } else {
+                showMessage(error.message || "Could not load customer accounts.", true);
+            }
+        }
+
+        function cancelPolling() {
+            if (refreshTimer !== null) {
+                window.clearTimeout(refreshTimer);
+                refreshTimer = null;
+            }
+
+            pollController?.abort();
+            pollController = null;
+        }
+
+        function canPoll() {
+            return automaticRefresh
+                && pageActive
+                && !document.hidden
+                && !activeAction
+                && !pollController
+                && !leavingAdmin;
+        }
+
+        function scheduleRefresh() {
+            if (refreshTimer !== null) {
+                window.clearTimeout(refreshTimer);
+                refreshTimer = null;
+            }
+
+            if (canPoll()) {
+                refreshTimer = window.setTimeout(() => {
+                    refreshTimer = null;
+                    refreshInBackground();
+                }, REFRESH_INTERVAL_MS);
+            }
+        }
+
+        async function refreshInBackground() {
+            if (!canPoll()) return;
+
+            if (refreshTimer !== null) {
+                window.clearTimeout(refreshTimer);
+                refreshTimer = null;
+            }
+
+            const controller = new AbortController();
+            pollController = controller;
+
+            try {
+                const result = await fetchVisibleCustomers(controller.signal);
+
+                if (!pageActive || leavingAdmin || controller.signal.aborted) return;
+
+                const hadResults = listFingerprint !== null;
+                const changed = renderCustomers(result.customers, result.nextBeforeId);
+
+                showLiveNote(hadResults && changed
+                    ? "Customer accounts updated automatically."
+                    : LIVE_NOTE);
+            } catch (error) {
+                if (pageActive && !leavingAdmin && !controller.signal.aborted) {
+                    handleError(error, true);
+                }
+            } finally {
+                if (pollController === controller) {
+                    pollController = null;
+                    scheduleRefresh();
+                }
+            }
+        }
+
+        function runAction(action) {
+            if (activeAction || leavingAdmin || !pageActive) return;
+
+            cancelPolling();
+
+            activeAction = Promise.resolve()
+                .then(action)
+                .catch(error => {
+                    if (pageActive && !leavingAdmin) handleError(error);
+                })
+                .finally(() => {
+                    activeAction = null;
+
+                    if (pageActive && !leavingAdmin) {
+                        updateControls();
+                        scheduleRefresh();
+                    }
+                });
+
+            updateControls();
+        }
+
+        function loadCustomers(append = false) {
+            runAction(async () => {
+                if (append && nextBeforeId === null) return;
+
+                showMessage(append ? "Loading more customers…" : "Loading customers…");
+
+                const page = await fetchCustomerPage(append ? nextBeforeId : null);
+
+                if (!pageActive || leavingAdmin) return;
+
+                const customers = append
+                    ? [...displayedCustomers, ...page.customers]
+                    : page.customers;
+
+                renderCustomers(customers, page.nextBeforeId);
+                showLiveNote();
+            });
+        }
+
+        form.addEventListener("submit", event => {
+            event.preventDefault();
+            if (activeAction || leavingAdmin) return;
+
+            appliedSearch = search.value.trim();
+            appliedVerification = verification.value;
+            clearCustomers();
+            loadCustomers();
+        });
+
+        clear.addEventListener("click", () => {
+            if (activeAction || leavingAdmin) return;
+
+            form.reset();
+            appliedSearch = "";
+            appliedVerification = "all";
+            clearCustomers();
+            loadCustomers();
+        });
+
+        loadMore.addEventListener("click", () => loadCustomers(true));
+
+        home.addEventListener("click", async event => {
+            event.preventDefault();
+            if (leavingAdmin) return;
+
+            leavingAdmin = true;
+            cancelPolling();
+            updateControls();
+            showMessage("Signing out of Admin Panel…");
+
+            try {
+                const response = await fetch("/api/admin-session/logout", {
+                    method: "POST",
+                    credentials: "same-origin",
+                    headers: { "X-Khayyam-Client": "web" }
+                });
+
+                if (!response.ok || response.redirected) {
+                    throw new Error("Could not log out of Admin Panel. Please click Home again.");
+                }
+
+                clearCustomers();
+                window.location.assign(home.href);
+            } catch (error) {
+                leavingAdmin = false;
+                updateControls();
+                showMessage(error.message, true);
+                scheduleRefresh();
+            }
+        });
+
+        document.addEventListener("visibilitychange", () => {
+            if (document.hidden) {
+                cancelPolling();
+            } else {
+                refreshInBackground();
+            }
+        });
+
+        window.addEventListener("pagehide", () => {
+            pageActive = false;
+            cancelPolling();
+            clearCustomers();
+        });
+
+        window.addEventListener("pageshow", event => {
+            if (event.persisted) window.location.reload();
+        });
+
+        loadCustomers();
+    </script>
+</body>
+</html>

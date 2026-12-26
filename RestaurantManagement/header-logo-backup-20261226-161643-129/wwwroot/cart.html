@@ -1,0 +1,653 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Your Cart | Khayyam Restaurant</title>
+    <link rel="stylesheet" href="/css/home.css?v=khayyam-cart-2">
+
+    <style>
+        .cart-page [hidden] {
+            display: none !important;
+        }
+
+        .cart-main {
+            width: min(1400px, calc(100% - 2rem));
+            margin-inline: auto;
+            padding-block: clamp(2rem, 6vw, 5rem);
+        }
+
+        .cart-heading h1 {
+            margin: 0;
+            color: #391725;
+            font: 700 clamp(3rem, 7vw, 5.5rem)/1.05 Georgia, serif;
+        }
+
+        .cart-heading {
+            margin-bottom: 1.5rem;
+        }
+
+        .cart-heading,
+        .cart-actions,
+        .cart-summary-total {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: .75rem;
+        }
+
+        .cart-layout {
+            display: grid;
+            grid-template-columns: minmax(0, 2fr) minmax(16rem, 1fr);
+            align-items: start;
+            gap: 1.25rem;
+        }
+
+        .cart-panel {
+            min-width: 0;
+            padding: clamp(1rem, 3vw, 2rem);
+            border: 1px solid #dacdbf;
+            border-radius: 1rem;
+            background: #fbf8f1;
+        }
+
+        .cart-panel h2 {
+            margin: 0 0 1rem;
+            color: #391725;
+            font: 700 1.65rem/1.15 Georgia, serif;
+        }
+
+        .cart-line {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) 5.5rem minmax(6rem, auto) auto;
+            align-items: center;
+            gap: 1rem;
+            padding-block: 1rem;
+            border-top: 1px solid #dacdbf;
+        }
+
+        .cart-line h3 {
+            margin: 0 0 .25rem;
+            overflow-wrap: anywhere;
+        }
+
+        .cart-line label {
+            display: grid;
+            gap: .25rem;
+            font-size: .9rem;
+            font-weight: 650;
+        }
+
+        .cart-line input {
+            box-sizing: border-box;
+            width: 100%;
+            min-width: 0;
+            padding: .5rem;
+            border: 1px solid #cdbfb2;
+            border-radius: .5rem;
+            background: #fffdfa;
+            color: #391725;
+            font: inherit;
+        }
+
+        .cart-line-total {
+            text-align: right;
+            white-space: nowrap;
+        }
+
+        .cart-availability {
+            margin: .3rem 0 0;
+            color: #76223c;
+            font-weight: 650;
+        }
+
+        .cart-summary-total {
+            padding: .85rem;
+            border-radius: .65rem;
+            background: #f1e3e6;
+            color: #391725;
+        }
+
+        .cart-note {
+            color: #66554e;
+            line-height: 1.5;
+        }
+
+        .cart-message {
+            margin: .75rem 0 1rem;
+            padding: .8rem 1rem;
+            border-left: 3px solid #692039;
+            background: #f4e5e8;
+        }
+
+        .cart-button {
+            display: inline-block;
+            padding: .7rem 1rem;
+            border: 1px solid #dacdbf;
+            border-radius: .6rem;
+            background: #fffaf3;
+            color: #692039;
+            font: inherit;
+            font-weight: 700;
+            text-align: center;
+            text-decoration: none;
+            cursor: pointer;
+        }
+
+        .cart-button-primary {
+            width: 100%;
+            border-color: #692039;
+            background: #692039;
+            color: #fff;
+        }
+
+        .cart-button:disabled {
+            opacity: .6;
+            cursor: default;
+        }
+
+        @media (max-width: 850px) {
+            .cart-layout {
+                grid-template-columns: minmax(0, 1fr);
+            }
+        }
+
+        @media (max-width: 520px) {
+            .cart-line {
+                grid-template-columns: minmax(0, 1fr) auto;
+            }
+
+            .cart-line label {
+                width: 5.5rem;
+                grid-row: 2;
+            }
+
+            .cart-line [data-remove] {
+                grid-column: 2;
+                grid-row: 2;
+            }
+        }
+    </style>
+</head>
+<body class="cart-page">
+    <header class="site-header">
+        <div class="site-header-inner">
+            <a class="brand" href="/index.html"><img src="/images/khayyam-logo.png?v=E4343DBAA26E" alt="Khayyam Restaurant" width="2172" height="724" style="display:inline-block;width:12rem;max-width:100%;height:auto;box-sizing:border-box;padding:.3rem .5rem;vertical-align:middle;border-radius:.45rem;background:#fffaf2;"></a>
+
+            <nav class="site-nav" aria-label="Main navigation">
+                <a href="/index.html">Home</a>
+                <a href="/public_menu.html">Menu</a>
+                <a href="/account.html">My Account</a>
+                <a href="/cart.html" aria-current="page">
+                    Cart (<span id="cart-count">0</span>)
+                </a>
+            </nav>
+        </div>
+    </header>
+
+    <main class="cart-main">
+        <header class="cart-heading">
+            <h1 id="cart-title" tabindex="-1">Your Cart</h1>
+
+            <div class="cart-actions">
+                <a id="browse-menu" class="cart-button" href="/public_menu.html">
+                    Browse menu
+                </a>
+                <button id="refresh-cart" class="cart-button" type="button">
+                    Refresh prices
+                </button>
+            </div>
+        </header>
+
+        <p id="cart-status" class="cart-message" role="status" hidden></p>
+        <p id="cart-feedback" class="cart-message" role="status" hidden></p>
+
+        <section id="cart-empty" class="cart-panel" hidden>
+            <h2>Your cart is empty</h2>
+            <p class="cart-note">Browse the menu to add a dish.</p>
+        </section>
+
+        <div id="cart-layout" class="cart-layout" hidden>
+            <section class="cart-panel" aria-labelledby="dishes-heading">
+                <h2 id="dishes-heading">Your dishes</h2>
+                <div id="cart-items"></div>
+            </section>
+
+            <aside class="cart-panel" aria-labelledby="summary-heading">
+                <h2 id="summary-heading">Order summary</h2>
+
+                <p class="cart-summary-total">
+                    <span>Item subtotal</span>
+                    <strong id="cart-subtotal">Rs 0</strong>
+                </p>
+
+                <p class="cart-note">Delivery and tax are calculated at checkout.</p>
+                <p id="checkout-note" class="cart-availability" hidden></p>
+
+                <button id="checkout" class="cart-button cart-button-primary"
+                        type="button" disabled>
+                    Continue to checkout
+                </button>
+            </aside>
+        </div>
+    </main>
+
+    <template id="cart-line-template">
+        <article class="cart-line">
+            <div>
+                <h3 data-name></h3>
+                <span data-unit-price class="cart-note"></span>
+                <p data-availability class="cart-availability" hidden>
+                    Currently unavailable
+                </p>
+            </div>
+
+            <label>
+                Quantity
+                <input data-quantity type="number"
+                       min="1" max="20" step="1" inputmode="numeric" required>
+            </label>
+
+            <strong data-line-total class="cart-line-total"></strong>
+
+            <button data-remove class="cart-button" type="button">
+                Remove
+            </button>
+        </article>
+    </template>
+
+    <script>
+        "use strict";
+
+        const cartKey = "khayyam-cart";
+        const menuUrl = "/api/menu";
+        const refreshInterval = 10000;
+        const money = new Intl.NumberFormat("en-PK", {
+            style: "currency",
+            currency: "PKR",
+            maximumFractionDigits: 2
+        });
+
+        const cartTitle = document.getElementById("cart-title");
+        const browseMenu = document.getElementById("browse-menu");
+        const cartCount = document.getElementById("cart-count");
+        const cartList = document.getElementById("cart-items");
+        const cartEmpty = document.getElementById("cart-empty");
+        const cartLayout = document.getElementById("cart-layout");
+        const subtotal = document.getElementById("cart-subtotal");
+        const status = document.getElementById("cart-status");
+        const feedback = document.getElementById("cart-feedback");
+        const checkoutNote = document.getElementById("checkout-note");
+        const refreshButton = document.getElementById("refresh-cart");
+        const checkoutButton = document.getElementById("checkout");
+        const template = document.getElementById("cart-line-template");
+
+        const renderedRows = new Map();
+        let cart = readCart();
+        let menu = null;
+        let menuCurrent = false;
+        let refreshTimer;
+        let inFlight = null;
+        let checkingOut = false;
+
+        function readCart() {
+            try {
+                const rows = JSON.parse(sessionStorage.getItem(cartKey) || "[]");
+                if (!Array.isArray(rows)) return [];
+
+                return rows.filter(row =>
+                    Number.isSafeInteger(row?.itemId) && row.itemId > 0 &&
+                    typeof row.itemName === "string" &&
+                    row.price != null && Number.isFinite(Number(row.price)) &&
+                    Number(row.price) >= 0 &&
+                    Number.isInteger(row.quantity) && row.quantity >= 1 && row.quantity <= 20
+                ).map(row => ({
+                    itemId: row.itemId,
+                    itemName: row.itemName,
+                    price: Number(row.price),
+                    quantity: row.quantity
+                }));
+            } catch {
+                return [];
+            }
+        }
+
+        function writeCart(rows) {
+            sessionStorage.setItem(cartKey, JSON.stringify(rows));
+            cart = rows;
+        }
+
+        function showMessage(element, message = "") {
+            if (element.textContent !== message) element.textContent = message;
+            element.hidden = !message;
+        }
+
+        function unavailable(itemId) {
+            return menu !== null && !menu.has(itemId);
+        }
+
+        function cartHasUnavailableDish() {
+            return cart.some(row => unavailable(row.itemId));
+        }
+
+        function updateCheckout() {
+            const hasUnavailable = cartHasUnavailableDish();
+
+            checkoutButton.disabled =
+                cart.length === 0 || !menuCurrent || hasUnavailable || checkingOut;
+
+            showMessage(checkoutNote, hasUnavailable
+                ? "Remove unavailable dishes to continue to checkout."
+                : "");
+
+            checkoutButton.textContent = checkingOut
+                ? "Checking cart…"
+                : "Continue to checkout";
+        }
+
+        function changeQuantity(itemId, input) {
+            const item = cart.find(row => row.itemId === itemId);
+            if (!item) return;
+
+            const quantity = input.valueAsNumber;
+            if (!input.validity.valid || !Number.isInteger(quantity)) {
+                input.value = String(item.quantity);
+                showMessage(feedback, "Choose a whole quantity from 1 to 20.");
+                return;
+            }
+
+            if (quantity === item.quantity) return;
+
+            try {
+                writeCart(cart.map(row => row.itemId === itemId
+                    ? { ...row, quantity }
+                    : row));
+                showMessage(feedback);
+                renderCart();
+            } catch {
+                input.value = String(item.quantity);
+                showMessage(feedback, "The quantity could not be saved in this browser.");
+            }
+        }
+
+        function removeDish(itemId) {
+            const position = cart.findIndex(row => row.itemId === itemId);
+            if (position < 0) return;
+
+            const item = cart[position];
+            try {
+                writeCart(cart.filter(row => row.itemId !== itemId));
+            } catch {
+                showMessage(feedback, "The dish could not be removed from this cart.");
+                return;
+            }
+
+            renderCart();
+            showMessage(feedback, `${item.itemName} removed.`);
+            const next = cart[Math.min(position, cart.length - 1)];
+
+            if (next) {
+                renderedRows.get(next.itemId)?.remove.focus();
+            } else {
+                pauseRefresh();
+                showMessage(status);
+                browseMenu.focus();
+            }
+        }
+
+        function createRow(itemId) {
+            const element = template.content.firstElementChild.cloneNode(true);
+            const row = {
+                element,
+                name: element.querySelector("[data-name]"),
+                unitPrice: element.querySelector("[data-unit-price]"),
+                availability: element.querySelector("[data-availability]"),
+                quantity: element.querySelector("[data-quantity]"),
+                lineTotal: element.querySelector("[data-line-total]"),
+                remove: element.querySelector("[data-remove]")
+            };
+
+            row.quantity.addEventListener("change", () => {
+                changeQuantity(itemId, row.quantity);
+            });
+            row.quantity.addEventListener("keydown", event => {
+                if (event.key === "Enter") {
+                    event.preventDefault();
+                    changeQuantity(itemId, row.quantity);
+                }
+            });
+            row.remove.addEventListener("click", () => removeDish(itemId));
+
+            return row;
+        }
+
+        function renderCart() {
+            const currentIds = new Set(cart.map(item => item.itemId));
+
+            for (const [id, row] of renderedRows) {
+                if (!currentIds.has(id)) {
+                    row.element.remove();
+                    renderedRows.delete(id);
+                }
+            }
+
+            let subtotalInPaisa = 0;
+            let totalQuantity = 0;
+            let position = cartList.firstElementChild;
+
+            for (const item of cart) {
+                let row = renderedRows.get(item.itemId);
+                if (!row) {
+                    row = createRow(item.itemId);
+                    row.quantity.value = String(item.quantity);
+                    renderedRows.set(item.itemId, row);
+                }
+
+                const isUnavailable = unavailable(item.itemId);
+                const lineInPaisa = Math.round(item.price * 100) * item.quantity;
+
+                row.name.textContent = item.itemName;
+                row.unitPrice.textContent = `${money.format(item.price)} each`;
+                row.unitPrice.hidden = isUnavailable;
+                row.availability.hidden = !isUnavailable;
+                row.lineTotal.textContent = isUnavailable ? "—" : money.format(lineInPaisa / 100);
+                row.quantity.setAttribute("aria-label", `Quantity for ${item.itemName}`);
+                row.remove.setAttribute("aria-label", `Remove ${item.itemName}`);
+
+                // Keep any number the customer is currently typing during a refresh.
+                if (document.activeElement !== row.quantity) {
+                    row.quantity.value = String(item.quantity);
+                }
+
+                if (row.element !== position) cartList.insertBefore(row.element, position);
+                position = row.element.nextElementSibling;
+
+                if (!isUnavailable) subtotalInPaisa += lineInPaisa;
+                totalQuantity += item.quantity;
+            }
+
+            cartCount.textContent = totalQuantity;
+            subtotal.textContent = money.format(subtotalInPaisa / 100);
+            cartEmpty.hidden = cart.length > 0;
+            cartLayout.hidden = cart.length === 0;
+            refreshButton.hidden = cart.length === 0;
+            updateCheckout();
+        }
+
+        function readPublicMenu(payload) {
+            const items = Array.isArray(payload) ? payload : payload?.items;
+            if (!Array.isArray(items)) {
+                throw new Error("The menu API returned an unexpected response.");
+            }
+
+            const available = new Map();
+            for (const item of items) {
+                if ((item?.isAvailable ?? item?.available) === false) continue;
+
+                const itemId = Number(item?.itemId ?? item?.id);
+                const itemName = item?.itemName ?? item?.name;
+                const price = Number(item?.price);
+
+                if (!Number.isSafeInteger(itemId) || itemId < 1 ||
+                    typeof itemName !== "string" || !itemName.trim() ||
+                    item.price == null || !Number.isFinite(price) || price < 0) {
+                    throw new Error("A menu item has invalid data.");
+                }
+
+                available.set(itemId, { itemName, price });
+            }
+
+            return available;
+        }
+
+        function applyMenu(latest) {
+            let changed = false;
+            let priceChanges = 0;
+            let availabilityChanged = false;
+
+            // Use the cart as it exists when the response arrives.
+            // Quantity changes and removals can happen while the request is running.
+            const updatedCart = cart.map(row => {
+                const dish = latest.get(row.itemId);
+
+                if (menu && menu.has(row.itemId) !== latest.has(row.itemId)) {
+                    availabilityChanged = true;
+                }
+
+                if (!dish || (dish.price === row.price && dish.itemName === row.itemName)) {
+                    return row;
+                }
+
+                changed = true;
+                if (dish.price !== row.price) priceChanges += 1;
+                return { ...row, itemName: dish.itemName, price: dish.price };
+            });
+
+            if (changed) writeCart(updatedCart);
+
+            menu = latest;
+            menuCurrent = true;
+            renderCart();
+
+            if (priceChanges || availabilityChanged) {
+                showMessage(feedback, priceChanges
+                    ? "Menu prices changed. Your cart subtotal has been updated."
+                    : "Dish availability changed. Review your cart before checkout.");
+            }
+        }
+
+        function scheduleRefresh(delay = refreshInterval) {
+            clearTimeout(refreshTimer);
+            if (!document.hidden && cart.length > 0) {
+                refreshTimer = setTimeout(refreshCart, delay);
+            }
+        }
+
+        function refreshCart() {
+            clearTimeout(refreshTimer);
+            if (document.hidden || cart.length === 0) return Promise.resolve(false);
+
+            if (inFlight?.controller.signal.aborted) {
+                return inFlight.promise.then(() => refreshCart());
+            }
+            if (inFlight) return inFlight.promise;
+
+            const controller = new AbortController();
+            refreshButton.disabled = true;
+
+            const promise = (async () => {
+                try {
+                    const response = await fetch(menuUrl, {
+                        credentials: "same-origin",
+                        cache: "no-store",
+                        headers: { Accept: "application/json" },
+                        signal: controller.signal
+                    });
+
+                    if (!response.ok) {
+                        throw new Error(`Menu request failed (HTTP ${response.status}).`);
+                    }
+
+                    const latest = readPublicMenu(await response.json());
+                    if (controller.signal.aborted || cart.length === 0) return false;
+
+                    applyMenu(latest);
+                    showMessage(status);
+                    return true;
+                } catch {
+                    if (!controller.signal.aborted) {
+                        menuCurrent = false;
+                        updateCheckout();
+                        showMessage(status,
+                            "Could not verify prices and availability. Select Refresh prices to retry.");
+                    }
+                    return false;
+                } finally {
+                    inFlight = null;
+                    refreshButton.disabled = false;
+                    scheduleRefresh(controller.signal.aborted ? 0 : refreshInterval);
+                }
+            })();
+
+            inFlight = { controller, promise };
+            return promise;
+        }
+
+        function pauseRefresh() {
+            clearTimeout(refreshTimer);
+            inFlight?.controller.abort();
+        }
+
+        checkoutButton.addEventListener("click", async () => {
+            if (checkingOut || cartHasUnavailableDish() || cart.length === 0) return;
+
+            checkingOut = true;
+            updateCheckout();
+            let navigating = false;
+
+            try {
+                // Finish any running refresh, then make a fresh check for this click.
+                if (inFlight) await inFlight.promise;
+
+                const verified = await refreshCart();
+                if (verified && !cartHasUnavailableDish() && cart.length > 0) {
+                    window.location.assign("/checkout.html");
+                    navigating = true;
+                }
+            } finally {
+                if (!navigating) {
+                    checkingOut = false;
+                    updateCheckout();
+                    cartTitle.focus({ preventScroll: true });
+                }
+            }
+        });
+
+        refreshButton.addEventListener("click", refreshCart);
+
+        document.addEventListener("visibilitychange", () => {
+            if (document.hidden) pauseRefresh();
+            else refreshCart();
+        });
+
+        window.addEventListener("online", refreshCart);
+        window.addEventListener("pagehide", pauseRefresh);
+        window.addEventListener("pageshow", event => {
+            if (!event.persisted) return;
+
+            cart = readCart();
+            menuCurrent = false;
+            checkingOut = false;
+            renderCart();
+            refreshCart();
+        });
+
+        renderCart();
+        if (cart.length > 0) {
+            showMessage(status, "Checking current prices and availability…");
+            refreshCart();
+        }
+    </script>
+</body>
+</html>

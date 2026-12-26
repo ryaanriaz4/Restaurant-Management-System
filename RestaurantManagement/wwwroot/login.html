@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Customer Login | Khayyam Restaurant</title>
+    <link rel="stylesheet" href="/css/home.css?v=khayyam-account-7">
+</head>
+<body class="account-page account-settings-page login-page">
+    <main class="account-card account-settings-card">
+        <header class="account-settings-header">
+            <a class="account-settings-brand" href="/index.html">
+                <span class="account-settings-emblem" aria-hidden="true">
+                    <img src="/images/khayyam-logo.png" alt="" width="2172" height="724">
+                </span>
+                <span>Khayyam Restaurant</span>
+            </a>
+        </header>
+
+        <div class="account-settings-body">
+            <h1>Customer login</h1>
+            <p class="account-description">
+                Sign in with your verified customer email and password.
+            </p>
+
+            <form id="login-form" class="account-form" method="post">
+                <label for="email">Email address</label>
+                <input id="email" name="email" type="email"
+                       maxlength="150" autocomplete="username" required>
+
+                <label for="password">Password</label>
+                <input id="password" name="password" type="password"
+                       maxlength="128" autocomplete="current-password" required>
+
+                <button id="login-button" class="button button-gold" type="submit">
+                    Log in
+                </button>
+            </form>
+
+            <p id="login-message" class="message" role="status" hidden></p>
+
+            <p><a href="/forgot-password.html">Forgot password?</a></p>
+            <p>New to Khayyam? <a id="signup-link" href="/signup.html">Create an account</a></p>
+            <p><a href="/admin.html">Admin Panel</a></p>
+        </div>
+    </main>
+
+    <script>
+        "use strict";
+
+        const form = document.getElementById("login-form");
+        const emailInput = document.getElementById("email");
+        const passwordInput = document.getElementById("password");
+        const button = document.getElementById("login-button");
+        const message = document.getElementById("login-message");
+        const signupLink = document.getElementById("signup-link");
+        const next = new URLSearchParams(window.location.search).get("next");
+
+        let submitting = false;
+
+        function hasCartReturn() {
+            try {
+                return sessionStorage.getItem("khayyam-next") === "cart";
+            } catch {
+                return false;
+            }
+        }
+
+        const returnToCart = next === "cart" || (next === null && hasCartReturn());
+
+        if (returnToCart) {
+            signupLink.href = "/signup.html?next=cart";
+        }
+
+        function showMessage(text, isError = false) {
+            message.textContent = text;
+            message.hidden = !text;
+            message.classList.toggle("message-error", isError);
+        }
+
+        function setSubmitting(value) {
+            submitting = value;
+            emailInput.readOnly = value;
+            passwordInput.readOnly = value;
+            button.disabled = value;
+            button.textContent = value ? "Signing in…" : "Log in";
+        }
+
+        async function readJson(response) {
+            const contentType = response.headers.get("content-type") || "";
+            return contentType.includes("json") ? response.json() : null;
+        }
+
+        form.addEventListener("submit", async event => {
+            event.preventDefault();
+            if (submitting) return;
+
+            const email = emailInput.value.trim().toLowerCase();
+            const password = passwordInput.value;
+            let navigating = false;
+
+            setSubmitting(true);
+            showMessage("");
+
+            try {
+                const response = await fetch("/api/auth/login", {
+                    method: "POST",
+                    credentials: "same-origin",
+                    cache: "no-store",
+                    redirect: "error",
+                    headers: {
+                        "Content-Type": "application/json",
+                        "Accept": "application/json",
+                        "X-Khayyam-Client": "web"
+                    },
+                    body: JSON.stringify({ email, password })
+                });
+
+                const result = await readJson(response);
+
+                if (!response.ok || result?.success === false) {
+                    throw new Error(
+                        result?.message ||
+                        result?.title ||
+                        `Customer login failed (HTTP ${response.status}).`
+                    );
+                }
+
+                const session = await fetch("/api/account/me", {
+                    credentials: "same-origin",
+                    cache: "no-store",
+                    redirect: "error",
+                    headers: { Accept: "application/json" }
+                });
+
+                const account = session.ok ? await readJson(session) : null;
+
+                if (typeof account?.email !== "string" ||
+                    account.email.trim().toLowerCase() !== email) {
+                    throw new Error(
+                        "The server accepted the login, but the customer session could not be confirmed."
+                    );
+                }
+
+                try {
+                    sessionStorage.removeItem("khayyam-next");
+                } catch {
+                    // The server has already confirmed the customer session.
+                }
+
+                passwordInput.value = "";
+
+                const destination = returnToCart
+                    ? "/cart.html"
+                    : next === "account" ? "/account.html" : "/index.html";
+
+                window.location.replace(destination);
+                navigating = true;
+            } catch (error) {
+                showMessage(error.message || "Could not sign in. Please try again.", true);
+            } finally {
+                if (!navigating) setSubmitting(false);
+            }
+        });
+
+        window.addEventListener("pagehide", () => {
+            passwordInput.value = "";
+        });
+
+        window.addEventListener("pageshow", event => {
+            if (event.persisted) setSubmitting(false);
+        });
+    </script>
+</body>
+</html>

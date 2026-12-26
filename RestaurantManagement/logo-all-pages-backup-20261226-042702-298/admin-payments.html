@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Manage Payments | Khayyam Restaurant</title>
+    <link rel="stylesheet" href="/css/home.css">
+</head>
+<body class="checkout-page">
+    <header class="site-header">
+        <div class="site-header-inner">
+            <a class="brand" href="/admin.html">Khayyam <span>Restaurant</span></a>
+
+            <nav class="site-nav" aria-label="Admin navigation">
+                <a id="admin-home" href="/index.html">Home</a>
+                <a href="/admin.html">Admin Panel</a>
+                <a href="/admin-orders.html">Manage Orders</a>
+                <a href="/admin-menu.html">Manage Menu</a>
+                <a href="/admin-payments.html" aria-current="page">Manage Payments</a>
+            </nav>
+        </div>
+    </header>
+
+    <main class="checkout-main">
+        <header class="checkout-heading">
+            <h1>Manage Payments</h1>
+            <p>Match the incoming wallet transfer to the reference and amount before marking it as paid.</p>
+        </header>
+
+        <section class="checkout-panel" aria-labelledby="wallet-payments-title">
+            <h2 id="wallet-payments-title">Wallet QR payments</h2>
+            <p class="muted">Checks for updates every 10 seconds while this tab is visible.</p>
+
+            <div class="button-row">
+                <button id="pending-filter" type="button" class="button" aria-pressed="true">
+                    Pending
+                </button>
+                <button id="paid-filter" type="button"
+                        class="button button-outline" aria-pressed="false">
+                    Paid
+                </button>
+                <button id="refresh-payments" type="button" class="button button-outline">
+                    Refresh
+                </button>
+            </div>
+
+            <p id="payments-message" class="checkout-message" role="status" hidden></p>
+            <div id="payments-list" aria-label="Wallet payments"></div>
+
+            <button id="load-older" type="button" class="button button-outline" hidden>
+                Load older payments
+            </button>
+        </section>
+    </main>
+
+    <template id="payment-template">
+        <article class="home-card">
+            <h3 data-order-number></h3>
+
+            <dl class="account-details">
+                <div>
+                    <dt>Amount</dt>
+                    <dd data-amount></dd>
+                </div>
+                <div>
+                    <dt>Transaction reference</dt>
+                    <dd data-reference></dd>
+                </div>
+                <div>
+                    <dt>Payment status</dt>
+                    <dd data-status></dd>
+                </div>
+            </dl>
+
+            <button data-mark-paid class="button" type="button">Mark as paid</button>
+        </article>
+    </template>
+
+    <script>
+        "use strict";
+
+        const REFRESH_INTERVAL_MS = 10000;
+        const endpoint = "/api/management/payments";
+
+        const get = id => document.getElementById(id);
+        const template = get("payment-template");
+        const list = get("payments-list");
+        const message = get("payments-message");
+        const pendingFilter = get("pending-filter");
+        const paidFilter = get("paid-filter");
+        const refresh = get("refresh-payments");
+        const loadOlder = get("load-older");
+        const home = get("admin-home");
+
+        const money = new Intl.NumberFormat("en-PK", {
+            style: "currency",
+            currency: "PKR"
+        });
+
+        let status = "Pending";
+        let displayedPayments = [];
+        let nextBeforeId = null;
+        let hasLoaded = false;
+        let activeRequest = null;
+        let refreshTimer = null;
+        let automaticRefresh = true;
+        let leavingAdmin = false;
+        let pageActive = true;
+
+        function formatOrderNumber(payment) {
+            if (Number.isInteger(payment.orderId) && payment.orderId > 0) {
+                return `KHY ${payment.orderId}`;
+            }
+
+            return payment.displayOrderNumber || payment.orderNo || "Order unavailable";
+        }
+
+        function showMessage(text = "", isError = false) {
+            message.textContent = text;
+            message.hidden = !text;
+            message.classList.toggle("checkout-error", isError);
+        }
+
+        function updateControls() {
+            const disabled = activeRequest !== null || leavingAdmin;
+            list.setAttribute("aria-busy", String(disabled));
+
+            for (const control of [pendingFilter, paidFilter, refresh, loadOlder]) {
+                control.disabled = disabled;
+            }
+
+            loadOlder.hidden = nextBeforeId === null;
+
+            list.querySelectorAll("[data-mark-paid]").forEach(button => {
+                button.disabled = disabled;
+            });
+        }
+
+        function stopRefreshTimer() {
+            if (refreshTimer !== null) {
+                window.clearTimeout(refreshTimer);
+                refreshTimer = null;
+            }
+        }
+
+        function scheduleRefresh() {
+            stopRefreshTimer();
+
+            if (automaticRefresh && pageActive && !leavingAdmin && !document.hidden) {
+                refreshTimer = window.setTimeout(() => {
+                    refreshTimer = null;
+                    loadPayments();
+                }, REFRESH_INTERVAL_MS);
+            }
+        }
+
+        function clearPayments() {
+            displayedPayments = [];
+            nextBeforeId = null;
+            hasLoaded = false;
+            list.replaceChildren();
+            loadOlder.hidden = true;
+        }
+
+        async function request(url, options = {}) {
+            const response = await fetch(url, {
+                ...options,
+                credentials: "same-origin",
+                cache: "no-store",
+                headers: { Accept: "application/json", ...options.headers }
+            });
+
+            if (response.status === 401 || response.status === 403 || response.redirected) {
+                automaticRefresh = false;
+                clearPayments();
+                throw new Error("Sign in through Admin Panel to manage payments.");
+            }
+
+            const type = response.headers.get("content-type") || "";
+            const data = type.includes("json") ? await response.json() : null;
+
+            if (!response.ok) {
+                throw new Error(data?.message || `Payment request failed (HTTP ${response.status}).`);
+            }
+
+            return data;
+        }
+
+        async function fetchPaymentPage(beforeId = null) {
+            const url = new URL(endpoint, window.location.origin);
+            url.searchParams.set("status", status);
+
+            if (beforeId !== null) {
+                url.searchParams.set("beforeId", String(beforeId));
+            }
+
+            const data = await request(url);
+
+            if (!Array.isArray(data?.payments) || data.payments.some(payment =>
+                !Number.isSafeInteger(payment?.paymentId) || payment.paymentId <= 0
+            )) {
+                throw new Error("The server returned an incomplete payment list.");
+            }
+
+            const cursor = data.nextBeforeId ?? null;
+
+            if (cursor !== null && (
+                !Number.isSafeInteger(cursor)
+                || cursor <= 0
+                || cursor !== data.payments.at(-1)?.paymentId
+                || (beforeId !== null && cursor >= beforeId)
+            )) {
+                throw new Error("The payment list returned an invalid page.");
+            }
+
+            return { payments: data.payments, nextBeforeId: cursor };
+        }
+
+        async function fetchVisiblePayments() {
+            const oldestVisibleId = displayedPayments.at(-1)?.paymentId ?? null;
+            const payments = [];
+            let cursor = null;
+
+            do {
+                const page = await fetchPaymentPage(cursor);
+                payments.push(...page.payments);
+                cursor = page.nextBeforeId;
+            } while (
+                pageActive
+                && !leavingAdmin
+                && oldestVisibleId !== null
+                && cursor !== null
+                && payments.at(-1)?.paymentId > oldestVisibleId
+            );
+
+            return { payments, nextBeforeId: cursor };
+        }
+
+        function makePaymentCard(payment) {
+            const card = template.content.firstElementChild.cloneNode(true);
+            const orderNumber = formatOrderNumber(payment);
+            const button = card.querySelector("[data-mark-paid]");
+
+            card.dataset.paymentId = String(payment.paymentId);
+            card.querySelector("[data-order-number]").textContent = orderNumber;
+            card.querySelector("[data-amount]").textContent = money.format(payment.amount);
+            card.querySelector("[data-reference]").textContent =
+                payment.walletReference || "Awaiting customer reference";
+            card.querySelector("[data-status]").textContent = payment.status;
+
+            if (payment.status === "Pending" && payment.walletReference) {
+                button.disabled = activeRequest !== null;
+                button.setAttribute("aria-label", `Mark ${orderNumber} as paid`);
+                button.addEventListener("click", () => markPaid(payment));
+            } else {
+                button.remove();
+            }
+
+            return card;
+        }
+
+        function renderPayments(payments, cursor) {
+            if (JSON.stringify(payments) !== JSON.stringify(displayedPayments)) {
+                list.replaceChildren(...payments.map(makePaymentCard));
+            }
+
+            displayedPayments = payments;
+            nextBeforeId = cursor;
+            hasLoaded = true;
+            automaticRefresh = true;
+        }
+
+        function runAction(action) {
+            if (activeRequest || leavingAdmin || !pageActive) return;
+
+            stopRefreshTimer();
+
+            activeRequest = Promise.resolve()
+                .then(action)
+                .catch(error => {
+                    if (!pageActive || leavingAdmin) return;
+
+                    const text = error.message || "Could not update wallet payments.";
+
+                    showMessage(
+                        displayedPayments.length ? `${text} Showing the last loaded list.` : text,
+                        true
+                    );
+                })
+                .finally(() => {
+                    activeRequest = null;
+
+                    if (pageActive && !leavingAdmin) {
+                        updateControls();
+                        scheduleRefresh();
+                    }
+                });
+
+            updateControls();
+        }
+
+        function loadPayments(mode = "automatic") {
+            if (mode === "automatic" && document.hidden) return;
+
+            const append = mode === "older";
+            if (append && nextBeforeId === null) return;
+
+            runAction(async () => {
+                if (mode !== "automatic" || !hasLoaded) {
+                    showMessage(append ? "Loading older payments…" : "Checking wallet payments…");
+                }
+
+                const previous = displayedPayments;
+                const hadLoaded = hasLoaded;
+                const result = append
+                    ? await fetchPaymentPage(nextBeforeId)
+                    : await fetchVisiblePayments();
+
+                if (!pageActive || leavingAdmin) return;
+
+                const payments = append
+                    ? [...previous, ...result.payments]
+                    : result.payments;
+
+                const previousReferences = new Map(
+                    previous.map(payment => [payment.paymentId, payment.walletReference])
+                );
+
+                const newReferences = hadLoaded && !append && status === "Pending"
+                    ? payments.filter(payment =>
+                        payment.walletReference && !previousReferences.get(payment.paymentId)
+                    )
+                    : [];
+
+                renderPayments(payments, result.nextBeforeId);
+
+                if (newReferences.length === 1) {
+                    showMessage(`Wallet reference received for ${formatOrderNumber(newReferences[0])}.`);
+                } else if (newReferences.length > 1) {
+                    showMessage(`${newReferences.length} wallet references received.`);
+                } else if (!payments.length) {
+                    showMessage(`No ${status.toLowerCase()} wallet payments.`);
+                } else {
+                    showMessage(mode === "manual" ? "Wallet payments are up to date." : "");
+                }
+            });
+        }
+
+        function markPaid(payment) {
+            if (activeRequest || leavingAdmin || !payment.walletReference) return;
+
+            const orderNumber = formatOrderNumber(payment);
+            const confirmed = window.confirm(
+                `Have you received ${money.format(payment.amount)} for ${orderNumber} with reference ${payment.walletReference}?`
+            );
+
+            if (!confirmed) return;
+
+            runAction(async () => {
+                showMessage(`Saving payment status for ${orderNumber}…`);
+
+                await request(`${endpoint}/${encodeURIComponent(payment.paymentId)}/mark-paid`, {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                        "X-Khayyam-Client": "web"
+                    },
+                    body: JSON.stringify({
+                        walletReference: payment.walletReference,
+                        amount: payment.amount
+                    })
+                });
+
+                if (!pageActive || leavingAdmin) return;
+
+                renderPayments(
+                    displayedPayments.filter(row => row.paymentId !== payment.paymentId),
+                    nextBeforeId
+                );
+
+                try {
+                    const result = await fetchVisiblePayments();
+
+                    if (pageActive && !leavingAdmin) {
+                        renderPayments(result.payments, result.nextBeforeId);
+                        showMessage(`Payment for ${orderNumber} marked as paid.`);
+                    }
+                } catch (error) {
+                    if (pageActive && !leavingAdmin) {
+                        showMessage(`Payment for ${orderNumber} was saved. ${error.message}`, true);
+                    }
+                }
+            });
+        }
+
+        function selectStatus(value) {
+            if (activeRequest || leavingAdmin) return;
+
+            status = value;
+            clearPayments();
+
+            pendingFilter.setAttribute("aria-pressed", String(value === "Pending"));
+            paidFilter.setAttribute("aria-pressed", String(value === "Paid"));
+            pendingFilter.classList.toggle("button-outline", value !== "Pending");
+            paidFilter.classList.toggle("button-outline", value !== "Paid");
+
+            loadPayments("manual");
+        }
+
+        home.addEventListener("click", async event => {
+            event.preventDefault();
+            if (leavingAdmin) return;
+
+            leavingAdmin = true;
+            stopRefreshTimer();
+            updateControls();
+            showMessage("Signing out of Admin Panel…");
+
+            try {
+                await activeRequest;
+
+                const response = await fetch("/api/admin-session/logout", {
+                    method: "POST",
+                    credentials: "same-origin",
+                    headers: { "X-Khayyam-Client": "web" }
+                });
+
+                if (!response.ok || response.redirected) {
+                    throw new Error("Could not log out of Admin Panel. Please click Home again.");
+                }
+
+                clearPayments();
+                window.location.assign(home.href);
+            } catch (error) {
+                leavingAdmin = false;
+                updateControls();
+                showMessage(error.message, true);
+                scheduleRefresh();
+            }
+        });
+
+        pendingFilter.addEventListener("click", () => selectStatus("Pending"));
+        paidFilter.addEventListener("click", () => selectStatus("Paid"));
+        refresh.addEventListener("click", () => loadPayments("manual"));
+        loadOlder.addEventListener("click", () => loadPayments("older"));
+
+        document.addEventListener("visibilitychange", () => {
+            if (document.hidden) {
+                stopRefreshTimer();
+            } else {
+                loadPayments();
+            }
+        });
+
+        window.addEventListener("pagehide", () => {
+            pageActive = false;
+            stopRefreshTimer();
+            clearPayments();
+        });
+
+        window.addEventListener("pageshow", event => {
+            if (event.persisted) window.location.reload();
+        });
+
+        loadPayments();
+    </script>
+</body>
+</html>

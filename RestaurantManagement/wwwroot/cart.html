@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Your Cart | Khayyam Restaurant</title>
+    <link rel="stylesheet" href="/css/home.css?v=khayyam-home-2">
+
+    <style>
+        .dish-cart {
+            width: min(1000px, calc(100% - 2rem));
+            margin: 2rem auto;
+        }
+
+        .dish-cart [hidden] { display: none !important; }
+
+        .dish-cart-list {
+            display: grid;
+            gap: 1rem;
+            padding: 0;
+            list-style: none;
+        }
+
+        .dish-cart-row {
+            display: grid;
+            grid-template-columns: auto minmax(0, 1fr);
+            gap: 1rem;
+            padding: 1rem;
+            border: 1px solid #dacdbf;
+            border-radius: .9rem;
+            background: #fbf8f1;
+        }
+
+        .dish-cart-photo {
+            width: clamp(4.5rem, 15vw, 7rem);
+            aspect-ratio: 1;
+            overflow: hidden;
+            border-radius: .6rem;
+            background: #eee3d5;
+        }
+
+        .dish-cart-photo img {
+            display: block;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+
+        .dish-cart-details {
+            display: grid;
+            align-content: start;
+            gap: .5rem;
+        }
+
+        .dish-cart-actions, .dish-cart-summary {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: .75rem;
+        }
+
+        .dish-cart-summary { margin: 1.25rem 0; }
+        .dish-cart-actions button:disabled { opacity: .55; }
+    </style>
+</head>
+<body class="cart-page">
+    <header class="site-header">
+        <div class="container header-inner">
+            <a class="brand khayyam-header-brand" href="/index.html">
+                <span class="khayyam-header-emblem" aria-hidden="true">
+                    <img src="/images/khayyam-logo.png" alt="" width="2172" height="724">
+                </span>
+                <span class="khayyam-header-name">Khayyam Restaurant</span>
+            </a>
+
+            <nav class="site-nav" aria-label="Main navigation">
+                <a href="/index.html">Home</a>
+                <a href="/public_menu.html">Menu</a>
+                <a href="/cart.html" aria-current="page">Cart (<span id="cart-count">0</span>)</a>
+                <a href="/account.html">My Account</a>
+                <a href="/my-orders.html">My Orders</a>
+            </nav>
+        </div>
+    </header>
+
+    <main class="dish-cart">
+        <h1>Your Cart</h1>
+        <p id="cart-status" role="status" hidden></p>
+
+        <section id="empty-cart" hidden>
+            <p>Your cart is empty.</p>
+            <a class="button button-gold" href="/public_menu.html">Browse menu</a>
+        </section>
+
+        <section id="cart-content" aria-label="Cart items" hidden>
+            <ul id="cart-items" class="dish-cart-list"></ul>
+
+            <div class="dish-cart-summary">
+                <strong id="cart-subtotal"></strong>
+                <a class="button button-outline" href="/public_menu.html">Continue shopping</a>
+                <a id="checkout-link" class="button button-gold" href="/checkout.html">Checkout</a>
+            </div>
+        </section>
+    </main>
+
+    <script>
+        "use strict";
+
+        const CART_KEY = "khayyam-cart";
+        const MENU_URL = "/api/management/menu/public-items";
+        const MAX_QUANTITY = 20;
+        const money = new Intl.NumberFormat("en-PK", {
+            style: "currency",
+            currency: "PKR"
+        });
+
+        const count = document.getElementById("cart-count");
+        const list = document.getElementById("cart-items");
+        const empty = document.getElementById("empty-cart");
+        const content = document.getElementById("cart-content");
+        const subtotal = document.getElementById("cart-subtotal");
+        const checkout = document.getElementById("checkout-link");
+        const status = document.getElementById("cart-status");
+
+        let availableIds = null;
+        let loading = false;
+        let lastRender = null;
+
+        function element(tag, text = "", className = "") {
+            const node = document.createElement(tag);
+            node.textContent = text;
+            node.className = className;
+            return node;
+        }
+
+        function dishPhotoUrl(value) {
+            if (typeof value !== "string" || !value.trim()) return "";
+
+            try {
+                const url = new URL(value.trim(), `${location.origin}/`);
+                const localImage = url.origin === location.origin &&
+                    url.pathname.startsWith("/images/");
+                const httpsImage = url.protocol === "https:" &&
+                    !url.username && !url.password;
+
+                return localImage || httpsImage ? url.href : "";
+            } catch {
+                return "";
+            }
+        }
+
+        function readCart() {
+            try {
+                const rows = JSON.parse(sessionStorage.getItem(CART_KEY) || "[]");
+                return Array.isArray(rows) ? rows.filter(row =>
+                    Number.isInteger(row?.itemId) && row.itemId > 0 &&
+                    typeof row.itemName === "string" && row.itemName.trim() &&
+                    row.price != null && Number.isFinite(Number(row.price)) &&
+                    Number(row.price) >= 0 && Number.isInteger(row.quantity) &&
+                    row.quantity >= 1 && row.quantity <= MAX_QUANTITY
+                ) : [];
+            } catch {
+                return [];
+            }
+        }
+
+        function showStatus(message = "") {
+            status.textContent = message;
+            status.hidden = !message;
+        }
+
+        function saveCart(cart) {
+            try {
+                sessionStorage.setItem(CART_KEY, JSON.stringify(cart));
+                return true;
+            } catch {
+                showStatus("Could not save your cart. Please try again.");
+                return false;
+            }
+        }
+
+        function changeQuantity(id, change) {
+            const cart = readCart();
+            const row = cart.find(item => item.itemId === id);
+            if (!row) return;
+
+            const quantity = row.quantity + change;
+            if (quantity < 1 || quantity > MAX_QUANTITY) return;
+
+            row.quantity = quantity;
+            if (saveCart(cart)) renderCart();
+        }
+
+        function removeItem(id) {
+            const cart = readCart().filter(item => item.itemId !== id);
+            if (saveCart(cart)) renderCart();
+        }
+
+        function actionButton(label, accessibleLabel, onClick, disabled = false) {
+            const button = element("button", label, "button button-outline");
+            button.type = "button";
+            button.disabled = disabled;
+            button.setAttribute("aria-label", accessibleLabel);
+            button.addEventListener("click", onClick);
+            return button;
+        }
+
+        function makeRow(row, unavailable) {
+            const line = element("li", "", "dish-cart-row");
+            const photoArea = element("div", "", "dish-cart-photo");
+            const details = element("div", "", "dish-cart-details");
+            const actions = element("div", "", "dish-cart-actions");
+            const imageUrl = dishPhotoUrl(row.imageUrl);
+
+            if (imageUrl) {
+                const photo = document.createElement("img");
+                photo.alt = "";
+                photo.loading = "lazy";
+                photo.decoding = "async";
+                photo.referrerPolicy = "no-referrer";
+                photo.addEventListener("error", () => photo.remove(), { once: true });
+                photo.src = imageUrl;
+                photoArea.append(photo);
+            }
+
+            details.append(
+                element("h2", row.itemName),
+                element("p", `${money.format(Number(row.price))} each`)
+            );
+
+            if (unavailable) {
+                details.append(element("p", "Currently unavailable"));
+            }
+
+            actions.append(
+                actionButton("−", `Decrease quantity for ${row.itemName}`,
+                    () => changeQuantity(row.itemId, -1), row.quantity <= 1),
+                element("span", String(row.quantity)),
+                actionButton("+", `Increase quantity for ${row.itemName}`,
+                    () => changeQuantity(row.itemId, 1), unavailable || row.quantity >= MAX_QUANTITY),
+                actionButton("Remove", `Remove ${row.itemName}`,
+                    () => removeItem(row.itemId))
+            );
+
+            const lineTotal = Math.round(Number(row.price) * 100) * row.quantity / 100;
+            details.append(actions, element("strong", money.format(lineTotal)));
+            line.append(photoArea, details);
+            return line;
+        }
+
+        function renderCart() {
+            const cart = readCart();
+            const unavailable = new Set(cart
+                .filter(row => availableIds !== null && !availableIds.has(row.itemId))
+                .map(row => row.itemId));
+            const signature = JSON.stringify([cart, [...unavailable]]);
+
+            if (signature === lastRender) return;
+            lastRender = signature;
+
+            count.textContent = cart.reduce((sum, row) => sum + row.quantity, 0);
+            empty.hidden = cart.length > 0;
+            content.hidden = cart.length === 0;
+            checkout.hidden = unavailable.size > 0;
+
+            const cents = cart.reduce((sum, row) =>
+                sum + Math.round(Number(row.price) * 100) * row.quantity, 0);
+
+            subtotal.textContent = `Subtotal ${money.format(cents / 100)}`;
+            list.replaceChildren(...cart.map(row => makeRow(row, unavailable.has(row.itemId))));
+
+            showStatus(unavailable.size
+                ? "Remove the unavailable dishes to continue to checkout."
+                : "");
+        }
+
+        async function refreshCart() {
+            if (loading || document.hidden || readCart().length === 0) return;
+            loading = true;
+
+            try {
+                const response = await fetch(MENU_URL, {
+                    cache: "no-store",
+                    headers: { Accept: "application/json" }
+                });
+
+                if (!response.ok) throw new Error(`HTTP ${response.status}`);
+
+                const data = await response.json();
+                if (!Array.isArray(data)) throw new Error("Unexpected menu response");
+
+                const byId = new Map(data
+                    .filter(item => (item.isAvailable ?? item.available) !== false)
+                    .map(item => [Number(item.itemId ?? item.id), item]));
+
+                availableIds = new Set(byId.keys());
+
+                // Read again after fetching so quantity changes and removals are preserved.
+                const cart = readCart();
+                const updated = cart.map(row => {
+                    const latest = byId.get(row.itemId);
+                    if (!latest) return row;
+
+                    const price = Number(latest.price);
+                    const name = latest.itemName ?? latest.name;
+                    return {
+                        ...row,
+                        itemName: typeof name === "string" && name.trim() ? name : row.itemName,
+                        price: latest.price != null && Number.isFinite(price) && price >= 0
+                            ? price : row.price,
+                        imageUrl: dishPhotoUrl(latest.imageUrl) || dishPhotoUrl(row.imageUrl)
+                    };
+                });
+
+                if (JSON.stringify(cart) !== JSON.stringify(updated)) {
+                    if (!saveCart(updated)) return;
+                }
+
+                renderCart();
+
+                if (updated.every(row => availableIds.has(row.itemId))) {
+                    showStatus("");
+                }
+            } catch {
+                showStatus("Could not refresh prices and availability. Your cart is still saved.");
+            } finally {
+                loading = false;
+            }
+        }
+
+        window.addEventListener("pageshow", () => {
+            renderCart();
+            refreshCart();
+        });
+        document.addEventListener("visibilitychange", () => {
+            if (!document.hidden) {
+                renderCart();
+                refreshCart();
+            }
+        });
+
+        renderCart();
+        refreshCart();
+        setInterval(refreshCart, 10000);
+    </script>
+</body>
+</html>

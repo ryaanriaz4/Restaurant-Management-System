@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Our Menu | Khayyam Restaurant</title>
+    <link rel="stylesheet" href="/css/home.css?v=khayyam-home-2">
+    <link rel="stylesheet" href="/css/public-menu.css?v=3">
+</head>
+<body class="menu-page">
+    <header class="site-header">
+        <div class="container header-inner">
+            <a class="brand khayyam-header-brand" href="/index.html">
+                <span class="khayyam-header-emblem" aria-hidden="true">
+                    <img src="/images/khayyam-logo.png" alt="" width="2172" height="724">
+                </span>
+                <span class="khayyam-header-name">Khayyam Restaurant</span>
+            </a>
+
+            <nav class="site-nav" aria-label="Main navigation">
+                <a href="/index.html">Home</a>
+                <a href="/public_menu.html" aria-current="page">Menu</a>
+                <a href="/about.html">About</a>
+                <a href="/contact.html">Contact</a>
+                <a href="/cart.html">Cart (<span id="cart-count">0</span>)</a>
+                <a href="/account.html">My Account</a>
+                <a href="/my-orders.html">My Orders</a>
+            </nav>
+        </div>
+    </header>
+
+    <main class="dish-menu">
+        <h1>Our Menu</h1>
+
+        <nav id="category-nav" class="dish-menu-nav" aria-label="Menu categories"></nav>
+
+        <div class="dish-menu-tools">
+            <label for="menu-search">Search dishes</label>
+            <input id="menu-search" type="search" placeholder="Chicken Karahi">
+            <a class="button button-outline" href="/cart.html">View cart</a>
+        </div>
+
+        <p id="menu-status" role="status">Loading menu…</p>
+        <p id="cart-feedback" role="status" hidden></p>
+        <div id="menu-items"></div>
+    </main>
+
+    <script>
+        "use strict";
+
+        const CART_KEY = "khayyam-cart";
+        const MENU_URL = "/api/management/menu/public-items";
+        const MAX_QUANTITY = 20;
+
+        const money = new Intl.NumberFormat("en-PK", {
+            style: "currency",
+            currency: "PKR"
+        });
+
+        const categories = [
+            ["starters", "Starters", ["starter food cover.jpg"],
+                ["starter", "starters"]],
+            ["breakfast", "Breakfast", ["breakfast cover picture.jpg"],
+                ["breakfast"]],
+            ["breads", "Breads", ["bread cover pic.jpg", "bread cover.jpg"],
+                ["bread", "breads"]],
+            ["desi", "Desi Items", ["desi food cover picture.jpg"],
+                ["desi", "desi food", "desi items"]],
+            ["chinese", "Chinese Food", ["chinese food cover.jpg"],
+                ["chinese", "chinese food", "chinese items"]],
+            ["grill", "Grill & BBQ", ["grill and bbq cover.jpg"],
+                ["grill", "grill bbq", "bbq", "grill and bbq"]],
+            ["seafood", "Seafood", ["sea food cover.jpg"],
+                ["seafood", "sea food"]],
+            ["desserts", "Desserts", ["desert cover.jpg"],
+                ["dessert", "desserts", "desert"]],
+            ["beverages", "Beverages",
+                ["bevrages cover.jpg", "bevrages cover pic.jpg", "beverages cover pic.jpg"],
+                ["beverage", "beverages"]],
+            ["drinks", "Drinks", ["drinks cover pic.jpg", "drinks cover.jpg"],
+                ["drink", "drinks"]]
+        ];
+
+        const nav = document.getElementById("category-nav");
+        const menu = document.getElementById("menu-items");
+        const search = document.getElementById("menu-search");
+        const status = document.getElementById("menu-status");
+        const feedback = document.getElementById("cart-feedback");
+        const cartCount = document.getElementById("cart-count");
+
+        let products = [];
+        let menuSignature = null;
+        let loading = false;
+        let adding = false;
+
+        function element(tag, text = "", className = "") {
+            const node = document.createElement(tag);
+            node.textContent = text;
+            node.className = className;
+            return node;
+        }
+
+        function normalize(value) {
+            return String(value ?? "").toLowerCase()
+                .replace(/[^a-z0-9]+/g, " ").trim();
+        }
+
+        function dishPhotoUrl(value) {
+            if (typeof value !== "string" || !value.trim()) return "";
+
+            try {
+                const url = new URL(value.trim(), `${location.origin}/`);
+                const localImage = url.origin === location.origin &&
+                    url.pathname.startsWith("/images/");
+                const httpsImage = url.protocol === "https:" &&
+                    !url.username && !url.password;
+
+                return localImage || httpsImage ? url.href : "";
+            } catch {
+                return "";
+            }
+        }
+
+        function readCart() {
+            try {
+                const rows = JSON.parse(sessionStorage.getItem(CART_KEY) || "[]");
+
+                return Array.isArray(rows) ? rows.filter(row =>
+                    Number.isInteger(row?.itemId) && row.itemId > 0 &&
+                    typeof row.itemName === "string" && row.itemName.trim() &&
+                    row.price != null && Number.isFinite(Number(row.price)) &&
+                    Number(row.price) >= 0 && Number.isInteger(row.quantity) &&
+                    row.quantity >= 1 && row.quantity <= MAX_QUANTITY
+                ) : [];
+            } catch {
+                return [];
+            }
+        }
+
+        function updateCount() {
+            cartCount.textContent = readCart().reduce((sum, row) => sum + row.quantity, 0);
+        }
+
+        function showFeedback(text = "") {
+            feedback.textContent = text;
+            feedback.hidden = !text;
+        }
+
+        function changeButtons(disabled) {
+            menu.querySelectorAll("button[data-add]").forEach(button => {
+                button.disabled = disabled;
+            });
+        }
+
+        async function addToCart(item) {
+            if (adding) return;
+
+            adding = true;
+            changeButtons(true);
+            showFeedback("Checking your sign-in…");
+
+            try {
+                const response = await fetch("/api/account/me", {
+                    credentials: "same-origin",
+                    cache: "no-store",
+                    headers: { Accept: "application/json" }
+                });
+
+                const needsLogin = response.status === 401 ||
+                    (response.redirected && new URL(response.url).pathname === "/login.html");
+
+                if (!needsLogin && (!response.ok || response.redirected)) {
+                    throw new Error("Could not check your account. Please try again.");
+                }
+
+                if (!needsLogin) {
+                    const account = await response.json();
+                    if (typeof account?.email !== "string" || !account.email.trim()) {
+                        throw new Error("Could not verify your account session.");
+                    }
+                }
+
+                const cart = readCart();
+                const existing = cart.find(row => row.itemId === item.itemId);
+
+                if (existing && existing.quantity >= MAX_QUANTITY) {
+                    showFeedback(`You can add up to ${MAX_QUANTITY} of each dish.`);
+                    return;
+                }
+
+                const details = {
+                    itemId: item.itemId,
+                    itemName: item.itemName,
+                    price: item.price,
+                    imageUrl: item.imageUrl
+                };
+
+                if (existing) {
+                    Object.assign(existing, details);
+                    existing.quantity += 1;
+                } else {
+                    cart.push({ ...details, quantity: 1 });
+                }
+
+                sessionStorage.setItem(CART_KEY, JSON.stringify(cart));
+                updateCount();
+
+                if (needsLogin) {
+                    sessionStorage.setItem("khayyam-next", "cart");
+                }
+
+                location.assign(needsLogin ? "/login.html?next=cart" : "/cart.html");
+            } catch (error) {
+                showFeedback(error.message || "Could not add this dish.");
+            } finally {
+                adding = false;
+                changeButtons(false);
+            }
+        }
+
+        function showCover(heading, filenames, eager) {
+            if (!filenames.length) return;
+
+            const extensions = [".jpg", ".jpeg", ".webp", ".png"];
+            const candidates = [...new Set([
+                ...filenames,
+                ...filenames.flatMap(name =>
+                    extensions.map(extension => name.replace(/\.[^.]+$/, extension))
+                )
+            ])];
+
+            const photo = document.createElement("img");
+            photo.alt = "";
+            photo.loading = eager ? "eager" : "lazy";
+            photo.decoding = "async";
+
+            let index = 0;
+
+            function loadNext() {
+                if (index >= candidates.length) {
+                    photo.remove();
+                    return;
+                }
+
+                photo.src = `/images/${encodeURIComponent(candidates[index])}`;
+                index += 1;
+            }
+
+            photo.addEventListener("error", loadNext);
+            heading.prepend(photo);
+            loadNext();
+        }
+
+        function makeCard(item) {
+            const card = element("article", "", "dish-menu-card");
+            const photoArea = element("div", "", "dish-menu-photo");
+            const copy = element("div", "", "dish-menu-copy");
+            const name = element("h3", item.itemName, "dish-menu-name");
+            const price = element("strong", money.format(item.price), "dish-menu-price");
+
+            name.title = item.itemName;
+
+            if (item.imageUrl) {
+                const photo = document.createElement("img");
+                photo.alt = "";
+                photo.loading = "lazy";
+                photo.decoding = "async";
+                photo.referrerPolicy = "no-referrer";
+                photo.addEventListener("error", () => photo.remove(), { once: true });
+                photo.src = item.imageUrl;
+                photoArea.append(photo);
+            }
+
+            const button = element("button", "Add to cart", "button button-gold");
+            button.type = "button";
+            button.dataset.add = "";
+            button.disabled = adding;
+            button.setAttribute("aria-label", `Add ${item.itemName} to cart`);
+            button.addEventListener("click", () => addToCart(item));
+
+            copy.append(name, price, button);
+            card.append(photoArea, copy);
+            return card;
+        }
+
+        function scrollToCategory() {
+            const params = new URLSearchParams(location.search);
+            let requested = params.get("category");
+
+            if (location.hash) {
+                try {
+                    requested = decodeURIComponent(location.hash.slice(1));
+                } catch {
+                    requested = location.hash.slice(1);
+                }
+            }
+
+            const category = normalize(requested);
+            if (!category) return;
+
+            const group = categories.find(([id, label, , aliases]) =>
+                normalize(id) === category || normalize(label) === category ||
+                aliases.includes(category)
+            );
+
+            if (group) document.getElementById(group[0])?.scrollIntoView();
+        }
+
+        function renderMenu() {
+            const query = normalize(search.value);
+            const groups = new Map(categories.map(([id, label, covers]) =>
+                [id, { id, label, covers, items: [] }]
+            ));
+
+            for (const item of products) {
+                if (!normalize(`${item.itemName} ${item.category}`).includes(query)) continue;
+
+                const categoryName = normalize(item.category);
+                const match = categories.find(([, label, , aliases]) =>
+                    normalize(label) === categoryName || aliases.includes(categoryName)
+                );
+
+                if (match) {
+                    groups.get(match[0]).items.push(item);
+                } else {
+                    const id = `category-${categoryName.replace(/ /g, "-")}`;
+                    if (!groups.has(id)) {
+                        groups.set(id, { id, label: item.category, covers: [], items: [] });
+                    }
+                    groups.get(id).items.push(item);
+                }
+            }
+
+            nav.replaceChildren();
+            menu.replaceChildren();
+
+            let first = true;
+
+            for (const group of groups.values()) {
+                if (!group.items.length) continue;
+
+                const link = element("a", group.label, "button button-outline");
+                link.href = `#${group.id}`;
+
+                const section = element("section", "", "dish-menu-section");
+                section.id = group.id;
+
+                const heading = element("div", "", "dish-menu-cover");
+                heading.append(element("h2", group.label));
+                showCover(heading, group.covers, first);
+                first = false;
+
+                const grid = element("div", "", "dish-menu-grid");
+                grid.append(...group.items.map(makeCard));
+
+                section.append(heading, grid);
+                nav.append(link);
+                menu.append(section);
+            }
+
+            if (!menu.childElementCount) {
+                const message = query ? "No dishes match your search." : "No dishes are available.";
+                menu.append(element("p", message));
+            }
+        }
+
+        async function loadMenu() {
+            if (loading || document.hidden) return;
+            loading = true;
+
+            try {
+                const response = await fetch(MENU_URL, {
+                    cache: "no-store",
+                    headers: { Accept: "application/json" }
+                });
+
+                if (!response.ok) throw new Error(`HTTP ${response.status}`);
+
+                const data = await response.json();
+                if (!Array.isArray(data)) throw new Error("Unexpected menu response");
+
+                const next = data.map(row => ({
+                    itemId: Number(row.itemId ?? row.id),
+                    itemName: String(row.itemName ?? row.name ?? "").trim(),
+                    price: row.price == null ? NaN : Number(row.price),
+                    imageUrl: dishPhotoUrl(row.imageUrl),
+                    category: String(row.categoryName ?? row.category ?? "Other dishes"),
+                    available: (row.isAvailable ?? row.available) !== false
+                })).filter(item =>
+                    item.available && item.itemName && Number.isInteger(item.itemId) &&
+                    item.itemId > 0 && Number.isFinite(item.price) && item.price >= 0 &&
+                    !["main course", "main courses"].includes(normalize(item.category))
+                );
+
+                const signature = JSON.stringify(next);
+
+                if (signature !== menuSignature) {
+                    const firstLoad = menuSignature === null;
+                    menuSignature = signature;
+                    products = next;
+                    renderMenu();
+
+                    if (firstLoad) scrollToCategory();
+                }
+
+                status.hidden = true;
+            } catch {
+                status.textContent = "Could not refresh the menu. Retrying shortly.";
+                status.hidden = false;
+            } finally {
+                loading = false;
+            }
+        }
+
+        search.addEventListener("input", () => {
+            if (menuSignature !== null) renderMenu();
+        });
+
+        window.addEventListener("hashchange", scrollToCategory);
+
+        window.addEventListener("pageshow", () => {
+            updateCount();
+            showFeedback();
+            loadMenu();
+        });
+
+        document.addEventListener("visibilitychange", () => {
+            if (!document.hidden) loadMenu();
+        });
+
+        updateCount();
+        loadMenu();
+        setInterval(loadMenu, 10000);
+    </script>
+</body>
+</html>

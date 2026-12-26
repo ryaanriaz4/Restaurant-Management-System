@@ -1,0 +1,514 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Manage Deliveries | Khayyam Restaurant</title>
+    <link rel="stylesheet" href="/css/home.css">
+</head>
+<body class="checkout-page">
+    <header class="site-header">
+        <div class="site-header-inner">
+            <a class="brand" href="/admin.html"><img src="/images/khayyam-logo.png" alt="Khayyam Restaurant" width="2172" height="724" style="display:inline-block;width:12rem;max-width:100%;height:auto;box-sizing:border-box;padding:.3rem .5rem;vertical-align:middle;border-radius:.45rem;background:#fffaf2;"></a>
+
+            <nav class="site-nav" aria-label="Admin navigation">
+                <a id="admin-home" href="/index.html">Home</a>
+                <a href="/admin.html">Admin Panel</a>
+                <a href="/admin-orders.html">Manage Orders</a>
+                <a href="/admin-deliveries.html" aria-current="page">Manage Deliveries</a>
+            </nav>
+        </div>
+    </header>
+
+    <main class="checkout-main">
+        <header class="checkout-heading">
+            <h1>Manage Deliveries</h1>
+            <p class="muted">Checks for delivery updates every 10 seconds while this tab is visible.</p>
+        </header>
+
+        <section class="checkout-panel" aria-labelledby="delivery-list-title">
+            <div class="home-section-heading">
+                <h2 id="delivery-list-title">Deliveries</h2>
+
+                <div class="button-row">
+                    <label for="delivery-filter">Show</label>
+                    <select id="delivery-filter">
+                        <option value="active">Active deliveries</option>
+                        <option value="finished">Delivered or cancelled</option>
+                        <option value="all">All deliveries</option>
+                    </select>
+
+                    <button id="refresh-deliveries" class="button button-outline" type="button">
+                        Refresh
+                    </button>
+                </div>
+            </div>
+
+            <p id="delivery-message" class="checkout-message" role="status" hidden></p>
+            <div id="deliveries-list" aria-label="Delivery records"></div>
+
+            <button id="load-older" class="button button-outline" type="button" hidden>
+                Load older deliveries
+            </button>
+        </section>
+    </main>
+
+    <template id="delivery-template">
+        <article class="home-card">
+            <h3 data-order-number></h3>
+
+            <dl class="account-details">
+                <div>
+                    <dt>Customer</dt>
+                    <dd data-customer></dd>
+                </div>
+                <div>
+                    <dt>Delivery address</dt>
+                    <dd data-address></dd>
+                </div>
+                <div>
+                    <dt>Delivery type</dt>
+                    <dd data-type></dd>
+                </div>
+                <div>
+                    <dt>Order status</dt>
+                    <dd data-order-status></dd>
+                </div>
+                <div>
+                    <dt>Delivery status</dt>
+                    <dd data-delivery-status></dd>
+                </div>
+            </dl>
+
+            <button class="button" type="button" data-advance></button>
+        </article>
+    </template>
+
+    <script>
+        "use strict";
+
+        const REFRESH_INTERVAL_MS = 10000;
+        const deliveriesUrl = "/api/management/deliveries";
+        const ordersUrl = "/api/management/orders";
+
+        const get = id => document.getElementById(id);
+        const list = get("deliveries-list");
+        const message = get("delivery-message");
+        const filter = get("delivery-filter");
+        const refresh = get("refresh-deliveries");
+        const loadOlder = get("load-older");
+        const template = get("delivery-template");
+        const home = get("admin-home");
+
+        const actionLabels = {
+            Pending: "Confirm order",
+            Confirmed: "Start preparing",
+            Preparing: "Mark as dispatched",
+            Dispatched: "Mark as delivered"
+        };
+
+        let displayedDeliveries = [];
+        let nextBeforeId = null;
+        let hasLoaded = false;
+        let activeRequest = null;
+        let refreshTimer = null;
+        let automaticRefresh = true;
+        let leavingAdmin = false;
+        let pageActive = true;
+
+        function formatOrderNumber(delivery) {
+            return Number.isInteger(delivery.orderId) && delivery.orderId > 0
+                ? `KHY ${delivery.orderId}`
+                : delivery.orderNo || "Order unavailable";
+        }
+
+        function showMessage(text = "", isError = false) {
+            message.textContent = text;
+            message.hidden = !text;
+            message.classList.toggle("checkout-error", isError);
+        }
+
+        function updateControls() {
+            const busy = activeRequest !== null || leavingAdmin;
+
+            list.setAttribute("aria-busy", String(busy));
+            filter.disabled = busy;
+            refresh.disabled = busy;
+            loadOlder.disabled = busy;
+            loadOlder.hidden = nextBeforeId === null;
+
+            list.querySelectorAll("[data-advance]").forEach(button => {
+                button.disabled = busy || button.dataset.needsRefresh === "true";
+            });
+        }
+
+        function stopRefreshTimer() {
+            if (refreshTimer !== null) {
+                window.clearTimeout(refreshTimer);
+                refreshTimer = null;
+            }
+        }
+
+        function scheduleRefresh() {
+            stopRefreshTimer();
+
+            if (automaticRefresh && pageActive && !leavingAdmin && !document.hidden) {
+                refreshTimer = window.setTimeout(() => {
+                    refreshTimer = null;
+                    loadDeliveries();
+                }, REFRESH_INTERVAL_MS);
+            }
+        }
+
+        function clearDeliveries() {
+            displayedDeliveries = [];
+            nextBeforeId = null;
+            hasLoaded = false;
+            list.replaceChildren();
+            loadOlder.hidden = true;
+        }
+
+        async function request(url, options = {}) {
+            const response = await fetch(url, {
+                ...options,
+                credentials: "same-origin",
+                cache: "no-store",
+                headers: { Accept: "application/json", ...options.headers }
+            });
+
+            if (response.status === 401 || response.status === 403 || response.redirected) {
+                automaticRefresh = false;
+                clearDeliveries();
+                throw new Error("Sign in through Admin Panel to manage deliveries.");
+            }
+
+            const type = response.headers.get("content-type") || "";
+            const data = type.includes("json") ? await response.json() : null;
+
+            if (!response.ok) {
+                const fallback = response.status === 409
+                    ? "This order changed. Click Refresh for the latest delivery status."
+                    : `Delivery request failed (HTTP ${response.status}).`;
+
+                throw new Error(data?.message || fallback);
+            }
+
+            return data;
+        }
+
+        async function fetchDeliveryPage(beforeId = null) {
+            const url = new URL(deliveriesUrl, window.location.origin);
+            url.searchParams.set("filter", filter.value);
+
+            if (beforeId !== null) {
+                url.searchParams.set("beforeId", String(beforeId));
+            }
+
+            const data = await request(url);
+
+            if (!Array.isArray(data?.deliveries) || data.deliveries.some(delivery =>
+                !Number.isSafeInteger(delivery?.deliveryId) || delivery.deliveryId <= 0
+            )) {
+                throw new Error("The server returned an incomplete delivery list.");
+            }
+
+            const cursor = data.nextBeforeId ?? null;
+
+            if (cursor !== null && (
+                !Number.isSafeInteger(cursor)
+                || cursor <= 0
+                || cursor !== data.deliveries.at(-1)?.deliveryId
+                || (beforeId !== null && cursor >= beforeId)
+            )) {
+                throw new Error("The delivery list returned an invalid page.");
+            }
+
+            return { deliveries: data.deliveries, nextBeforeId: cursor };
+        }
+
+        async function fetchVisibleDeliveries() {
+            const oldestVisibleId = displayedDeliveries.at(-1)?.deliveryId ?? null;
+            const deliveries = [];
+            let cursor = null;
+
+            // Refresh through the oldest visible delivery even when new
+            // deliveries shift the earlier page boundaries.
+            do {
+                const page = await fetchDeliveryPage(cursor);
+                deliveries.push(...page.deliveries);
+                cursor = page.nextBeforeId;
+            } while (
+                pageActive
+                && !leavingAdmin
+                && oldestVisibleId !== null
+                && cursor !== null
+                && deliveries.at(-1)?.deliveryId > oldestVisibleId
+            );
+
+            return { deliveries, nextBeforeId: cursor };
+        }
+
+        function makeDeliveryCard(delivery) {
+            const card = template.content.firstElementChild.cloneNode(true);
+            const button = card.querySelector("[data-advance]");
+            const orderNumber = formatOrderNumber(delivery);
+
+            card.querySelector("[data-order-number]").textContent = orderNumber;
+            card.querySelector("[data-customer]").textContent = delivery.customerName || "Unavailable";
+            card.querySelector("[data-address]").textContent = delivery.address || "Unavailable";
+            card.querySelector("[data-type]").textContent = delivery.deliveryType || "Unavailable";
+            card.querySelector("[data-order-status]").textContent = delivery.orderStatus;
+            card.querySelector("[data-delivery-status]").textContent = delivery.deliveryStatus;
+
+            const finished = delivery.deliveryStatus === "Cancelled"
+                || delivery.deliveryStatus === "Delivered";
+            const label = actionLabels[delivery.orderStatus];
+
+            if (!finished && label && Number.isInteger(delivery.orderId) && delivery.orderId > 0) {
+                button.textContent = label;
+                button.setAttribute("aria-label", `${label} for ${orderNumber}`);
+                button.disabled = activeRequest !== null;
+                button.addEventListener("click", () => advanceDelivery(delivery, button));
+            } else {
+                button.remove();
+            }
+
+            return card;
+        }
+
+        function renderDeliveries(deliveries, cursor) {
+            const staleButton = list.querySelector('[data-needs-refresh="true"]');
+
+            if (staleButton || JSON.stringify(deliveries) !== JSON.stringify(displayedDeliveries)) {
+                list.replaceChildren(...deliveries.map(makeDeliveryCard));
+            }
+
+            displayedDeliveries = deliveries;
+            nextBeforeId = cursor;
+            hasLoaded = true;
+            automaticRefresh = true;
+        }
+
+        function describeChanges(previous, current) {
+            const previousById = new Map(
+                previous.map(delivery => [delivery.deliveryId, delivery])
+            );
+            const highestPreviousId = previous[0]?.deliveryId ?? 0;
+
+            const newDeliveries = current.filter(
+                delivery => delivery.deliveryId > highestPreviousId
+            );
+
+            const changedDeliveries = current.filter(delivery => {
+                const old = previousById.get(delivery.deliveryId);
+
+                return old && (
+                    old.orderStatus !== delivery.orderStatus
+                    || old.deliveryStatus !== delivery.deliveryStatus
+                );
+            });
+
+            const currentIds = new Set(current.map(delivery => delivery.deliveryId));
+            const removedCount = previous.filter(
+                delivery => !currentIds.has(delivery.deliveryId)
+            ).length;
+
+            const updates = [];
+
+            if (newDeliveries.length === 1) {
+                updates.push(`New delivery for ${formatOrderNumber(newDeliveries[0])}.`);
+            } else if (newDeliveries.length > 1) {
+                updates.push(`${newDeliveries.length} new deliveries.`);
+            }
+
+            if (changedDeliveries.length === 1) {
+                updates.push(`Status updated for ${formatOrderNumber(changedDeliveries[0])}.`);
+            } else if (changedDeliveries.length > 1) {
+                updates.push(`${changedDeliveries.length} delivery statuses updated.`);
+            }
+
+            if (removedCount > 0) {
+                updates.push("The list was updated for the selected filter.");
+            }
+
+            return updates.join(" ");
+        }
+
+        function runAction(action) {
+            if (activeRequest || leavingAdmin || !pageActive) return;
+
+            stopRefreshTimer();
+
+            activeRequest = Promise.resolve()
+                .then(action)
+                .catch(error => {
+                    if (!pageActive || leavingAdmin) return;
+
+                    const text = error.message || "Could not update deliveries.";
+
+                    showMessage(
+                        displayedDeliveries.length ? `${text} Showing the last loaded list.` : text,
+                        true
+                    );
+                })
+                .finally(() => {
+                    activeRequest = null;
+
+                    if (pageActive && !leavingAdmin) {
+                        updateControls();
+                        scheduleRefresh();
+                    }
+                });
+
+            updateControls();
+        }
+
+        function loadDeliveries(mode = "automatic") {
+            if (mode === "automatic" && document.hidden) return;
+
+            const append = mode === "older";
+            if (append && nextBeforeId === null) return;
+
+            runAction(async () => {
+                if (mode !== "automatic" || !hasLoaded) {
+                    showMessage(append ? "Loading older deliveries…" : "Checking deliveries…");
+                }
+
+                const previous = displayedDeliveries;
+                const hadLoaded = hasLoaded;
+                const result = append
+                    ? await fetchDeliveryPage(nextBeforeId)
+                    : await fetchVisibleDeliveries();
+
+                if (!pageActive || leavingAdmin) return;
+
+                const deliveries = append
+                    ? [...previous, ...result.deliveries]
+                    : result.deliveries;
+
+                const changes = hadLoaded && !append
+                    ? describeChanges(previous, deliveries)
+                    : "";
+
+                renderDeliveries(deliveries, result.nextBeforeId);
+
+                if (changes) {
+                    showMessage(changes);
+                } else if (!deliveries.length) {
+                    showMessage("No deliveries match this filter.");
+                } else {
+                    showMessage(mode === "manual" ? "Deliveries are up to date." : "");
+                }
+            });
+        }
+
+        function advanceDelivery(delivery, button) {
+            if (activeRequest || leavingAdmin || button.dataset.needsRefresh === "true") return;
+
+            const orderNumber = formatOrderNumber(delivery);
+
+            if (delivery.orderStatus === "Dispatched"
+                && !window.confirm(`Mark ${orderNumber} as delivered?`)) {
+                return;
+            }
+
+            runAction(async () => {
+                showMessage(`Updating ${orderNumber}…`);
+
+                const orderId = encodeURIComponent(delivery.orderId);
+                const result = await request(`${ordersUrl}/${orderId}/advance`, {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                        "X-Khayyam-Client": "web"
+                    },
+                    body: JSON.stringify({ currentStatus: delivery.orderStatus })
+                });
+
+                // Require a fresh status before this row can be advanced again.
+                button.dataset.needsRefresh = "true";
+
+                if (!pageActive || leavingAdmin) return;
+
+                try {
+                    const updated = await fetchVisibleDeliveries();
+
+                    if (pageActive && !leavingAdmin) {
+                        renderDeliveries(updated.deliveries, updated.nextBeforeId);
+
+                        showMessage(result?.status
+                            ? `${orderNumber} is now ${result.status}.`
+                            : `${orderNumber} was updated.`);
+                    }
+                } catch (error) {
+                    if (pageActive && !leavingAdmin) {
+                        showMessage(`The status for ${orderNumber} was saved. ${error.message}`, true);
+                    }
+                }
+            });
+        }
+
+        filter.addEventListener("change", () => {
+            if (activeRequest || leavingAdmin) return;
+
+            clearDeliveries();
+            loadDeliveries("manual");
+        });
+
+        refresh.addEventListener("click", () => loadDeliveries("manual"));
+        loadOlder.addEventListener("click", () => loadDeliveries("older"));
+
+        home.addEventListener("click", async event => {
+            event.preventDefault();
+            if (leavingAdmin) return;
+
+            leavingAdmin = true;
+            stopRefreshTimer();
+            updateControls();
+            showMessage("Signing out of Admin Panel…");
+
+            try {
+                await activeRequest;
+
+                const response = await fetch("/api/admin-session/logout", {
+                    method: "POST",
+                    credentials: "same-origin",
+                    headers: { "X-Khayyam-Client": "web" }
+                });
+
+                if (!response.ok || response.redirected) {
+                    throw new Error("Could not log out of Admin Panel. Please click Home again.");
+                }
+
+                clearDeliveries();
+                window.location.assign(home.href);
+            } catch (error) {
+                leavingAdmin = false;
+                updateControls();
+                showMessage(error.message, true);
+                scheduleRefresh();
+            }
+        });
+
+        document.addEventListener("visibilitychange", () => {
+            if (document.hidden) {
+                stopRefreshTimer();
+            } else {
+                loadDeliveries();
+            }
+        });
+
+        window.addEventListener("pagehide", () => {
+            pageActive = false;
+            stopRefreshTimer();
+            clearDeliveries();
+        });
+
+        window.addEventListener("pageshow", event => {
+            if (event.persisted) window.location.reload();
+        });
+
+        loadDeliveries();
+    </script>
+</body>
+</html>

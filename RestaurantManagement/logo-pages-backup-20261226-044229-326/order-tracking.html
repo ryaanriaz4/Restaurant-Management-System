@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Track Order | Khayyam Restaurant</title>
+    <link rel="stylesheet" href="/css/home.css">
+</head>
+<body class="checkout-page">
+    <header class="site-header">
+        <div class="site-header-inner">
+            <a class="brand" href="/index.html"><img src="/images/khayyam-logo.png" alt="Khayyam Restaurant" width="2172" height="724" style="display:inline-block;width:12rem;max-width:100%;height:auto;box-sizing:border-box;padding:.3rem .5rem;vertical-align:middle;border-radius:.45rem;background:#fffaf2;"></a>
+
+            <nav class="site-nav" aria-label="Main navigation">
+                <a href="/index.html">Home</a>
+                <a href="/public_menu.html">Menu</a>
+                <a href="/account.html">My Account</a>
+                <a href="/my-orders.html">My Orders</a>
+            </nav>
+        </div>
+    </header>
+
+    <main class="checkout-main">
+        <header class="checkout-heading">
+            <h1>Track order</h1>
+        </header>
+
+        <p id="tracking-message" class="checkout-message" role="status">
+            Loading tracking…
+        </p>
+
+        <div id="tracking-login" hidden>
+            <a class="button button-outline" href="/login.html"
+               target="_blank" rel="noopener">
+                Log in in a new tab
+            </a>
+            <p class="muted">Then return here and select Refresh tracking.</p>
+        </div>
+
+        <section id="tracking-panel" class="checkout-panel"
+                 aria-labelledby="tracking-title" hidden>
+            <h2 id="tracking-title">Delivery progress</h2>
+            <p class="muted">Updates every 10 seconds while this tab is visible.</p>
+
+            <dl class="account-details">
+                <div>
+                    <dt>Order number</dt>
+                    <dd id="tracking-order-number"></dd>
+                </div>
+                <div>
+                    <dt>Order status</dt>
+                    <dd id="tracking-order-status"></dd>
+                </div>
+                <div>
+                    <dt>Delivery type</dt>
+                    <dd id="tracking-delivery-type"></dd>
+                </div>
+                <div>
+                    <dt>Delivery status</dt>
+                    <dd id="tracking-delivery-status"></dd>
+                </div>
+            </dl>
+
+            <p id="tracking-progress-note" class="muted" hidden></p>
+            <ol id="tracking-steps" class="home-order-steps" hidden></ol>
+        </section>
+
+        <div class="button-row">
+            <button id="refresh-tracking" class="button" type="button">
+                Refresh tracking
+            </button>
+            <a id="tracking-receipt" class="button button-outline" hidden>
+                View receipt
+            </a>
+            <a class="button button-outline" href="/my-orders.html">Back to My Orders</a>
+        </div>
+    </main>
+
+    <script>
+        "use strict";
+
+        const REFRESH_INTERVAL_MS = 10000;
+        const get = id => document.getElementById(id);
+
+        const message = get("tracking-message");
+        const loginHelp = get("tracking-login");
+        const panel = get("tracking-panel");
+        const steps = get("tracking-steps");
+        const progressNote = get("tracking-progress-note");
+        const refresh = get("refresh-tracking");
+        const receiptLink = get("tracking-receipt");
+
+        const query = new URLSearchParams(window.location.search);
+        const rawId = query.get("orderId") ?? query.get("id") ?? "";
+        const orderId = /^\d+$/.test(rawId) ? Number(rawId) : NaN;
+
+        const validOrderId = Number.isSafeInteger(orderId)
+            && orderId > 0
+            && orderId <= 2147483647;
+
+        const stages = [
+            { status: "Pending", label: "Order received" },
+            { status: "Confirmed", label: "Order confirmed" },
+            { status: "Preparing", label: "Preparing your food" },
+            { status: "Dispatched", label: "Out for delivery" },
+            { status: "Delivered", label: "Delivered" }
+        ];
+
+        let activeRequest = null;
+        let refreshTimer = null;
+        let automaticRefresh = true;
+        let lastTracking = null;
+
+        function showMessage(text = "", isError = false) {
+            message.textContent = text;
+            message.hidden = !text;
+            message.classList.toggle("checkout-error", isError);
+        }
+
+        function showProgressNote(text = "") {
+            progressNote.textContent = text;
+            progressNote.hidden = !text;
+        }
+
+        function stopRefreshTimer() {
+            if (refreshTimer !== null) {
+                window.clearTimeout(refreshTimer);
+                refreshTimer = null;
+            }
+        }
+
+        function scheduleRefresh() {
+            stopRefreshTimer();
+
+            if (automaticRefresh && validOrderId && !document.hidden) {
+                refreshTimer = window.setTimeout(() => {
+                    refreshTimer = null;
+                    loadTracking();
+                }, REFRESH_INTERVAL_MS);
+            }
+        }
+
+        function clearTracking() {
+            lastTracking = null;
+            panel.hidden = true;
+            receiptLink.hidden = true;
+            receiptLink.removeAttribute("href");
+            steps.replaceChildren();
+            steps.hidden = true;
+            showProgressNote();
+
+            for (const id of [
+                "tracking-order-number",
+                "tracking-order-status",
+                "tracking-delivery-type",
+                "tracking-delivery-status"
+            ]) {
+                get(id).textContent = "";
+            }
+        }
+
+        function renderTracking(data) {
+            get("tracking-order-number").textContent = `KHY ${orderId}`;
+            get("tracking-order-status").textContent = data.orderStatus;
+            get("tracking-delivery-type").textContent = data.deliveryType || "Unavailable";
+            get("tracking-delivery-status").textContent =
+                data.deliveryStatus || "No delivery status available";
+
+            const receiptQuery = new URLSearchParams({ orderId: String(orderId) });
+            receiptLink.href = `/order-confirmation.html?${receiptQuery}`;
+            receiptLink.setAttribute("aria-label", `View receipt for KHY ${orderId}`);
+            receiptLink.hidden = false;
+            panel.hidden = false;
+
+            steps.replaceChildren();
+            steps.hidden = true;
+            showProgressNote();
+
+            if (data.orderStatus === "Cancelled" || data.deliveryStatus === "Cancelled") {
+                showProgressNote(data.orderStatus === "Cancelled"
+                    ? "This order was cancelled."
+                    : "Delivery was cancelled.");
+                return;
+            }
+
+            if (!data.deliveryStatus) {
+                showProgressNote("Delivery updates are unavailable for this order.");
+                return;
+            }
+
+            const orderStage = stages.findIndex(stage => stage.status === data.orderStatus);
+            const deliveryStage = stages.findIndex(stage => stage.status === data.deliveryStatus);
+            const currentStage = Math.max(orderStage, deliveryStage);
+
+            if (currentStage < 0) return;
+
+            const entries = stages.map((stage, index) => {
+                const step = document.createElement("li");
+
+                if (index === currentStage) {
+                    const label = document.createElement("strong");
+                    label.textContent = `${stage.label} — current`;
+                    step.setAttribute("aria-current", "step");
+                    step.append(label);
+                } else {
+                    step.textContent = index < currentStage
+                        ? `${stage.label} — completed`
+                        : stage.label;
+                }
+
+                return step;
+            });
+
+            steps.replaceChildren(...entries);
+            steps.hidden = false;
+        }
+
+        async function loadTracking(manual = false) {
+            if (activeRequest || (!manual && document.hidden)) return;
+
+            stopRefreshTimer();
+
+            if (!validOrderId) {
+                refresh.disabled = true;
+                showMessage("Open a tracking link for an order from My Orders.", true);
+                return;
+            }
+
+            const controller = new AbortController();
+            activeRequest = controller;
+            refresh.disabled = true;
+
+            if (manual || !lastTracking) {
+                showMessage(`Checking tracking for KHY ${orderId}…`);
+            }
+
+            try {
+                const response = await fetch(
+                    `/api/customer/order-tracking/${encodeURIComponent(orderId)}`,
+                    {
+                        credentials: "same-origin",
+                        cache: "no-store",
+                        headers: { Accept: "application/json" },
+                        signal: controller.signal
+                    }
+                );
+
+                if (activeRequest !== controller) return;
+
+                if (response.status === 401 || response.status === 403 || response.redirected) {
+                    automaticRefresh = false;
+                    clearTracking();
+                    loginHelp.hidden = false;
+                    showMessage("Sign in with the account that placed this order.", true);
+                    return;
+                }
+
+                loginHelp.hidden = true;
+
+                if (response.status === 404) {
+                    automaticRefresh = false;
+                    clearTracking();
+                    showMessage("Tracking is unavailable for this order in your account.", true);
+                    return;
+                }
+
+                if (!response.ok) {
+                    throw new Error(`Could not load tracking (HTTP ${response.status}).`);
+                }
+
+                const data = await response.json();
+                if (activeRequest !== controller) return;
+
+                if (typeof data?.orderStatus !== "string") {
+                    throw new Error("The server returned incomplete tracking information.");
+                }
+
+                const statusChanged = lastTracking && (
+                    data.orderStatus !== lastTracking.orderStatus
+                    || data.deliveryStatus !== lastTracking.deliveryStatus
+                );
+
+                const detailsChanged = !lastTracking || statusChanged
+                    || data.deliveryType !== lastTracking.deliveryType;
+
+                if (detailsChanged) {
+                    renderTracking(data);
+                }
+
+                lastTracking = data;
+                automaticRefresh = true;
+
+                if (statusChanged) {
+                    showMessage(`Tracking updated for KHY ${orderId}.`);
+                } else {
+                    showMessage(manual ? "Tracking is up to date." : "");
+                }
+            } catch (error) {
+                if (activeRequest === controller && error.name !== "AbortError") {
+                    const reason = error.message || "Could not load tracking.";
+                    showMessage(
+                        lastTracking ? `${reason} Showing the last known status.` : reason,
+                        true
+                    );
+                }
+            } finally {
+                if (activeRequest === controller) {
+                    activeRequest = null;
+                    refresh.disabled = false;
+                    scheduleRefresh();
+                }
+            }
+        }
+
+        refresh.addEventListener("click", () => loadTracking(true));
+
+        document.addEventListener("visibilitychange", () => {
+            if (document.hidden) {
+                stopRefreshTimer();
+            } else {
+                loadTracking();
+            }
+        });
+
+        window.addEventListener("pagehide", () => {
+            stopRefreshTimer();
+            activeRequest?.abort();
+            activeRequest = null;
+            clearTracking();
+        });
+
+        window.addEventListener("pageshow", event => {
+            if (event.persisted) loadTracking();
+        });
+
+        loadTracking();
+    </script>
+</body>
+</html>
