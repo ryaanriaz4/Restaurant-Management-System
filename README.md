@@ -29,7 +29,7 @@ The SDK list should include a `10.0` version.
 On GitHub, open the repository and copy its HTTPS URL from **Code**. Replace the placeholder below with that URL:
 
 ```powershell
-git clone "PASTE_YOUR_GITHUB_REPO_HTTPS_URL_HERE" KhayyamRestaurant
+git clone **https://github.com/ryaanriaz4/Restaurant-Management-System** KhayyamRestaurant
 Set-Location .\KhayyamRestaurant
 ```
 
