@@ -480,3 +480,7 @@ $RECYCLE.BIN/
 
 # Vim temporary swap files
 *.swp
+
+/header-logo-backup-*/
+/logo-all-pages-backup-*/
+/logo-pages-backup-*/
